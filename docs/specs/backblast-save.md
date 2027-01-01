@@ -129,12 +129,15 @@ rules.
   rules allow them, and a workout with none has no menu. WHEN they tap Edit Backblast
   or Remove from List after losing the right to it, THEN nothing changes and the
   list redraws with the reason. WHEN someone who is neither a region admin nor a
-  Site Q taps Edit Backblast on a workout whose backblast was posted since the
-  list was drawn, THEN they are told to use the edit button in the post.
-- **AC-12 — Slack, already posted:** GIVEN a form opened for a workout with no
-  posted backblast, WHEN someone else's backblast is posted before the form is
-  submitted, THEN nothing is posted or saved and the submitter is told one is
-  already posted.
+  Site Q taps Edit Backblast on a workout whose backblast was saved since the
+  list was drawn, THEN no form opens: they are told to use the edit button in
+  the post, or that one is already saved when it has no post.
+- **AC-12 — Slack, already posted or saved:** GIVEN a form opened for a workout
+  with no saved backblast, WHEN someone else's backblast is saved, posted or
+  not, before the form is submitted, THEN nothing is posted or saved, the
+  submitter is told why and gets the moleskine they wrote in a direct message.
+  WHEN a form opened on a saved, unposted backblast is submitted after that
+  backblast was posted, THEN the same happens.
 - **AC-13 — Slack, reminders:** GIVEN the Missing Backblasts list, WHEN someone
   taps Notify Q or Notify Site Q and the backblast is already saved, posted or
   not, or the event is closed, THEN nobody is reminded and they are told why.

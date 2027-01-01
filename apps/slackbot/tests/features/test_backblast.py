@@ -518,7 +518,7 @@ def test_existing_backblast_saves_inactive_historical_event_type(region_record, 
         start_date=datetime.date(2026, 9, 30),
         org=posting_context.ao_record,
         event_types=[historical_type],
-        backblast_ts=None,
+        backblast_ts=1700000000.0001,
         location_id=None,
         meta={},
     )
@@ -625,7 +625,7 @@ def _post_downrange_backblast(
         start_date=datetime.date(2026, 9, 30),
         org=posting_context.ao_record,
         event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
-        backblast_ts=None,
+        backblast_ts=1700000000.0001,
         location_id=None,
         meta=meta,
     )
@@ -1131,7 +1131,7 @@ def _post_scheduled_backblast(
         start_time="0530",
         org=posting_context.ao_record,
         event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
-        backblast_ts=None,
+        backblast_ts=1700000000.0001 if edit else None,
         location_id=7,
         meta=meta if meta is not None else {},
     )

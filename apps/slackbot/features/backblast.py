@@ -55,6 +55,7 @@ from utilities.helper_functions import (
     fix_from_llm_tags,
     get_location_display_name,
     get_pax,
+    get_stored_workspace_settings,
     get_user,
     inactive_user_names,
     log_error_event,
@@ -462,15 +463,18 @@ def handle_missing_backblasts_overflow(
         # The list may have been drawn before the viewer lost their role or an admin locked editing.
         user_id = get_user(slack_user_id, region_record, client, logger).user_id
         is_admin_or_site_q = _is_region_admin_or_site_q(user_id, region_record)
-        refusal = _missing_backblast_refusal(action, is_admin_or_site_q, region_record)
+        # region_record is this process's cached copy, which misses a lock set through another process.
+        current_settings = get_stored_workspace_settings(region_record.team_id) or region_record
+        refusal = _missing_backblast_refusal(action, is_admin_or_site_q, current_settings)
         if refusal:
             build_missing_backblasts_form(
-                body, client, logger, context, region_record, update_view_id=view_id, notice=refusal
+                body, client, logger, context, current_settings, update_view_id=view_id, notice=refusal
             )
             return
 
     if action == "Edit Backblast":
-        # Opened from this list, the form doesn't know the posted message, so saving it would post a second copy.
+        # A listed workout has no backblast, so one found now was saved after the list was drawn. This form doesn't
+        # know that backblast's posted message, so saving it would post a second copy.
         build_backblast_form(
             body,
             client,
@@ -478,7 +482,7 @@ def handle_missing_backblasts_overflow(
             context,
             region_record,
             event_instance_id=event_instance_id,
-            refuse_if_posted=not is_admin_or_site_q,
+            refuse_if_saved=not is_admin_or_site_q,
         )
         return
 
@@ -628,7 +632,7 @@ def build_backblast_form(
     context: dict,
     region_record: SlackSettings,
     event_instance_id: int = None,
-    refuse_if_posted: bool = False,
+    refuse_if_saved: bool = False,
 ):
     """
     Args:
@@ -637,7 +641,7 @@ def build_backblast_form(
         logger (Logger): Logger object
         context (dict): Slack request context
         region_record (Region): Region record for the requesting region
-        refuse_if_posted (bool): Point to the posted backblast instead of opening the form when there is one
+        refuse_if_saved (bool): Say that a backblast is already saved or posted instead of opening the form
     """
 
     user_id = safe_get(body, "user_id") or safe_get(body, "user", "id")
@@ -690,8 +694,9 @@ def build_backblast_form(
         )
         event_metadata = event_record.meta or {}
         already_posted = event_record.backblast_ts is not None
-        if refuse_if_posted and already_posted:
-            form = copy.deepcopy(forms.ALREADY_POSTED_FORM)
+        already_saved = event_record.pax_count is not None
+        if refuse_if_saved and (already_posted or already_saved):
+            form = copy.deepcopy(forms.ALREADY_POSTED_FORM if already_posted else forms.ALREADY_SAVED_FORM)
             form.update_modal(
                 client=client,
                 view_id=update_view_id,
@@ -700,7 +705,6 @@ def build_backblast_form(
                 submit_button_text="None",
             )
             return
-        already_saved = event_record.pax_count is not None
         attendance_records: List[Attendance] = DbManager.find_records(
             Attendance,
             [Attendance.event_instance_id == event_instance_id, Attendance.is_planned != already_saved],
@@ -786,6 +790,8 @@ def build_backblast_form(
         if options:
             initial_backblast_data[actions.BACKBLAST_OPTIONS] = options
         backblast_metadata["event_instance_id"] = event_instance_id
+        # Tells the submit handler whether a saved backblast is the draft this form opened or a newer one.
+        backblast_metadata["was_saved"] = already_saved
     elif safe_get(backblast_metadata, actions.BACKBLAST_TITLE):
         initial_backblast_data = backblast_metadata
         moleskin_block = safe_get(body, "message", "blocks", 1)
@@ -1082,6 +1088,25 @@ def _save_or_report(
         return None
 
 
+def _return_refused_text(body: dict, client: WebClient, logger: Logger, event_instance_id: int) -> None:
+    """Send the submitter the moleskine of a backblast that was refused, since Slack closed the form on submit."""
+    intro = "Here is what you wrote:"
+    try:
+        moleskin = safe_get(forms.BACKBLAST_FORM.get_selected_values(body), actions.BACKBLAST_MOLESKIN)
+        if not moleskin or not parse_rich_block(moleskin).strip():
+            return
+        client.chat_postMessage(
+            channel=safe_get(body, "user", "id") or safe_get(body, "user_id"),
+            text=intro,
+            blocks=[slack_orm.SectionBlock(label=intro).as_form_field(), moleskin],
+        )
+    except Exception as error:
+        logger.warning(
+            "slack.backblast.refused_text_not_returned",
+            extra={"json_fields": {"event_instance_id": event_instance_id, "cause": type(error).__name__}},
+        )
+
+
 def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     create_or_edit = "create" if safe_get(body, "view", "callback_id") == actions.BACKBLAST_CALLBACK_ID else "edit"
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
@@ -1094,16 +1119,19 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
         event: EventInstance = DbManager.get(
             EventInstance, event_instance_id, joinedloads=[EventInstance.org, EventInstance.event_types]
         )
-        # Someone else can post while this form is open. Saving would replace their backblast and post a second copy.
+        # Someone else can post or save while this form is open. Saving would replace their backblast, and post a
+        # second copy of a posted one.
+        refusal = None
         if create_or_edit == "create" and event.backblast_ts:
-            send_error_response(
-                body=body,
-                client=client,
-                error=(
-                    "Your backblast was not posted: someone already posted one for this workout. "
-                    "To change it, use the edit button in the backblast post."
-                ),
+            refusal = (
+                "Your backblast was not posted: someone already posted one for this workout. "
+                "To change it, use the edit button in the backblast post."
             )
+        elif create_or_edit == "create" and metadata.get("was_saved") is False and event.pax_count is not None:
+            refusal = "Your backblast was not saved: someone already saved one for this workout."
+        if refusal:
+            send_error_response(body=body, client=client, error=refusal)
+            _return_refused_text(body, client, logger, event_instance_id)
             return
         date = event.start_date
         event_type = event.event_types[0].id if event.event_types else None
