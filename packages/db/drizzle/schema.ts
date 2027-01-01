@@ -27,6 +27,8 @@ import {
 } from "drizzle-orm/pg-core";
 
 import {
+  AccountMergeEmailStatus,
+  AccountMergeRequestStatus,
   AchievementCadence,
   AttendanceType,
   DayOfWeek,
@@ -68,6 +70,14 @@ export const achievementCadence = pgEnum(
   AchievementCadence,
 );
 export const attendanceType = pgEnum("attendance_type", AttendanceType);
+export const accountMergeRequestStatus = pgEnum(
+  "account_merge_request_status",
+  AccountMergeRequestStatus,
+);
+export const accountMergeEmailStatus = pgEnum(
+  "account_merge_email_status",
+  AccountMergeEmailStatus,
+);
 
 export const citext = customType<{ data: string }>({
   fromDriver(value) {
@@ -167,6 +177,37 @@ export const eventInstances = pgTable(
       foreignColumns: [events.id],
       name: "event_instances_series_id_fkey",
     }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * One way a workout's missing backblast is no longer chased. `already_posted`: its Q said the backblast was already
+ * posted, so scheduled reminders stop. `removed_from_list`: it was taken off the region's Missing Backblasts list. A
+ * workout can have both, and neither implies the other.
+ */
+export const backblastDismissals = pgTable(
+  "backblast_dismissals",
+  {
+    eventInstanceId: integer("event_instance_id").notNull(),
+    kind: text({ enum: ["already_posted", "removed_from_list"] }).notNull(),
+    created: timestamp({ mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "backblast_dismissals_pkey",
+      columns: [table.eventInstanceId, table.kind],
+    }),
+    foreignKey({
+      columns: [table.eventInstanceId],
+      foreignColumns: [eventInstances.id],
+      name: "backblast_dismissals_event_instance_id_fkey",
+    }).onDelete("cascade"),
+    check(
+      "backblast_dismissals_kind_check",
+      sql`${table.kind} IN ('already_posted', 'removed_from_list')`,
+    ),
   ],
 );
 
@@ -706,6 +747,163 @@ export const userStravaCredentials = pgTable(
     check(
       "user_strava_credentials_complete",
       sql`${table.athleteId} > 0 AND ${table.expiresAt} > 0 AND length(${table.accessToken}) > 0 AND length(${table.refreshToken}) > 0`,
+    ),
+  ],
+);
+
+// ─── Self-service account merge (docs/specs/account-merge.md) ───────────────
+
+/** A signed-in user's request to merge their other accounts into theirs. */
+export const accountMergeRequests = pgTable(
+  "account_merge_requests",
+  {
+    id: serial().primaryKey().notNull(),
+    keptUserId: integer("kept_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    status: accountMergeRequestStatus().default("open").notNull(),
+    expiresAt: timestamp("expires_at", { mode: "string" }).notNull(),
+    slackCheckedAt: timestamp("slack_checked_at", { mode: "string" }),
+    created: timestamp({ mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
+      .notNull(),
+    updated: timestamp({ mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
+      .notNull(),
+  },
+  (table) => [
+    // The open-request partial index can't serve the foreign key's cascade.
+    index("idx_account_merge_requests_kept_user_id").on(table.keptUserId),
+    uniqueIndex("account_merge_requests_one_open_per_user")
+      .on(table.keptUserId)
+      .where(sql`${table.status} = 'open'`),
+  ],
+);
+
+/**
+ * One old email of a merge request, pinned to the user that held it when the
+ * request was made. Codes and decline tokens are stored only as hashes.
+ */
+export const accountMergeRequestEmails = pgTable(
+  "account_merge_request_emails",
+  {
+    id: serial().primaryKey().notNull(),
+    requestId: integer("request_id")
+      .notNull()
+      .references(() => accountMergeRequests.id, { onDelete: "cascade" }),
+    // Set to NULL when the merge deletes the old account; old_email stays.
+    oldUserId: integer("old_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    oldEmail: citext("old_email").notNull(),
+    status: accountMergeEmailStatus().default("awaiting_code").notNull(),
+    codeHash: text("code_hash"),
+    codeExpiresAt: timestamp("code_expires_at", { mode: "string" }),
+    wrongCodeCount: integer("wrong_code_count").default(0).notNull(),
+    // When each code was sent.
+    codeSentAt: timestamp("code_sent_at", { mode: "string" })
+      .array()
+      .default(sql`'{}'::timestamp[]`)
+      .notNull(),
+    verifiedAt: timestamp("verified_at", { mode: "string" }),
+    declineTokenHash: text("decline_token_hash"),
+    declinedAt: timestamp("declined_at", { mode: "string" }),
+    declineClearedByUserId: integer("decline_cleared_by_user_id").references(
+      () => users.id,
+      { onDelete: "set null" },
+    ),
+    declineClearedReason: text("decline_cleared_reason"),
+    declineClearedAt: timestamp("decline_cleared_at", { mode: "string" }),
+    overrideByUserId: integer("override_by_user_id").references(
+      () => users.id,
+      { onDelete: "set null" },
+    ),
+    overrideReason: text("override_reason"),
+    overrideAt: timestamp("override_at", { mode: "string" }),
+    overrideHoldUntil: timestamp("override_hold_until", { mode: "string" }),
+    slackResult: jsonb("slack_result"),
+    created: timestamp({ mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
+      .notNull(),
+    updated: timestamp({ mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
+      .notNull(),
+  },
+  (table) => [
+    unique("account_merge_request_emails_request_email_key").on(
+      table.requestId,
+      table.oldEmail,
+    ),
+    unique("account_merge_request_emails_decline_token_hash_key").on(
+      table.declineTokenHash,
+    ),
+    index("idx_account_merge_request_emails_old_user_id").on(table.oldUserId),
+    index("idx_account_merge_request_emails_old_email").on(table.oldEmail),
+    // The unique key compares spaces, so it needs one spelling per address.
+    check(
+      "account_merge_request_emails_old_email_trimmed",
+      sql`${table.oldEmail}::text = btrim(${table.oldEmail}::text)`,
+    ),
+    check(
+      "account_merge_request_emails_wrong_code_count",
+      sql`${table.wrongCodeCount} >= 0`,
+    ),
+    check(
+      "account_merge_request_emails_code_complete",
+      sql`(${table.codeHash} IS NULL) = (${table.codeExpiresAt} IS NULL)`,
+    ),
+    check(
+      "account_merge_request_emails_override_complete",
+      sql`(${table.overrideAt} IS NULL) = (${table.overrideReason} IS NULL) AND (${table.overrideAt} IS NULL) = (${table.overrideHoldUntil} IS NULL) AND (${table.overrideReason} IS NULL OR ${table.overrideReason} ~ '[^[:space:]]')`,
+    ),
+    check(
+      "account_merge_request_emails_override_hold",
+      sql`${table.status} <> 'override_hold' OR ${table.overrideHoldUntil} IS NOT NULL`,
+    ),
+    check(
+      "account_merge_request_emails_decline_cleared_complete",
+      sql`(${table.declineClearedAt} IS NULL) = (${table.declineClearedReason} IS NULL) AND (${table.declineClearedReason} IS NULL OR ${table.declineClearedReason} ~ '[^[:space:]]')`,
+    ),
+  ],
+);
+
+/**
+ * Emails merged away. A trigger on `users` refuses to insert a user with, or
+ * change a user's email to, one that is retired and not lifted.
+ */
+export const retiredEmails = pgTable(
+  "retired_emails",
+  {
+    email: citext("email").primaryKey().notNull(),
+    retiredIntoUserId: integer("retired_into_user_id").references(
+      () => users.id,
+      { onDelete: "set null" },
+    ),
+    // NULL if there was no merge request or the request was deleted.
+    requestId: integer("request_id").references(() => accountMergeRequests.id, {
+      onDelete: "set null",
+    }),
+    retiredAt: timestamp("retired_at", { mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
+      .notNull(),
+    liftedByUserId: integer("lifted_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    liftedAt: timestamp("lifted_at", { mode: "string" }),
+    liftReason: text("lift_reason"),
+  },
+  (table) => [
+    index("idx_retired_emails_retired_into_user_id").on(
+      table.retiredIntoUserId,
+    ),
+    // users.email is stored trimmed, so a padded key would never match one.
+    check(
+      "retired_emails_email_trimmed",
+      sql`${table.email}::text = btrim(${table.email}::text)`,
+    ),
+    check(
+      "retired_emails_lift_complete",
+      sql`(${table.liftedAt} IS NULL) = (${table.liftReason} IS NULL) AND (${table.liftReason} IS NULL OR ${table.liftReason} ~ '[^[:space:]]')`,
     ),
   ],
 );

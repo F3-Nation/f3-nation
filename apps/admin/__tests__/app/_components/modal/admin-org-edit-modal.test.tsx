@@ -409,8 +409,8 @@ describe.each([
       meta: null,
     });
     expect(payload.id).toBeUndefined();
-    if (type === "area") expect(payload.logoUrl).toBeNull();
-    else expect(payload).not.toHaveProperty("logoUrl");
+    expect(Object.hasOwn(payload, "logoUrl")).toBe(type === "area");
+    expect(payload.logoUrl).toBe(type === "area" ? null : undefined);
     expect(mocks.save).toHaveBeenCalledTimes(1);
   });
 
@@ -521,8 +521,9 @@ describe.each([
     async (id) => {
       mocks.byId.mockResolvedValue({ org: { ...record, isActive: false } });
       mount(type, id);
-      if (id)
-        await waitFor(() => expect(field("Name").value).toBe(record.name));
+      await waitFor(() =>
+        expect(field("Name").value).toBe(id ? record.name : initialName),
+      );
       expect(
         screen.queryByRole("button", { name: `Deactivate ${label}` }),
       ).toBeNull();
@@ -787,16 +788,20 @@ describe("Region Area or Territory parent selection", () => {
       title: "Turn on the password vault?",
       action: "Turn on",
       enabled: true,
+      note: /within the next hour/,
+      helpLinks: 1,
     },
     {
       saved: true,
       title: "Turn off the password vault?",
       action: "Turn off",
       enabled: false,
+      note: /Passwords will not be deleted/,
+      helpLinks: 0,
     },
   ])(
     "confirms then saves password vault $enabled, keeping other metadata",
-    async ({ saved, title, action, enabled }) => {
+    async ({ saved, title, action, enabled, note, helpLinks }) => {
       const meta = { ...record.meta, password_vault_enabled: saved };
       mocks.byId.mockResolvedValue({ org: { ...record, parentId: 2, meta } });
       mount("region", record.id);
@@ -806,16 +811,12 @@ describe("Region Area or Territory parent selection", () => {
 
       fireEvent.click(checkbox);
       expect(await screen.findByText(title)).toBeTruthy();
-      if (enabled) {
-        expect(screen.getByText(/within the next hour/)).toBeTruthy();
-        expect(
-          within(screen.getByRole("alertdialog")).getByRole("link", {
-            name: "help.passwords.f3nation.com",
-          }),
-        ).toBeTruthy();
-      } else {
-        expect(screen.getByText(/Passwords will not be deleted/)).toBeTruthy();
-      }
+      expect(screen.getByText(note)).toBeTruthy();
+      expect(
+        within(screen.getByRole("alertdialog")).queryAllByRole("link", {
+          name: "help.passwords.f3nation.com",
+        }),
+      ).toHaveLength(helpLinks);
       fireEvent.click(screen.getByRole("button", { name: action }));
       await waitFor(() =>
         expect(checkbox.getAttribute("aria-checked")).toBe(String(enabled)),
@@ -1401,11 +1402,9 @@ describe("Region Area or Territory parent selection", () => {
       );
       expect(parentSelect().value).toBe("12");
       expect(parentSelect().disabled).toBe(true);
-      if (mode === "create") {
-        expect(
-          screen.queryByRole("button", { name: "Keep current parent" }),
-        ).toBeNull();
-      }
+      expect(
+        screen.queryAllByRole("button", { name: "Keep current parent" }),
+      ).toHaveLength(mode === "create" ? 0 : 1);
       save();
 
       await waitFor(() =>
@@ -2367,13 +2366,11 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     );
     expect(revokeObjectURL).not.toHaveBeenCalledWith("blob:preview");
     fireEvent.load(screen.getByAltText(`${label} Logo`));
-    if (type === "region") {
-      expect(
-        screen
-          .getByRole("checkbox", { name: "Password vault" })
-          .getAttribute("aria-checked"),
-      ).toBe("true");
-    }
+    expect(
+      screen
+        .queryByRole("checkbox", { name: "Password vault" })
+        ?.getAttribute("aria-checked"),
+    ).toBe(type === "region" ? "true" : undefined);
     save();
     await waitFor(() =>
       expect(mocks.success).toHaveBeenCalledWith(
@@ -2533,8 +2530,9 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
         id: 60,
         logoUrl: withFile ? "https://example.com/new-logo.png" : null,
       });
-      if (withFile)
-        expect(mocks.upload).toHaveBeenCalledWith({ file, orgId: 60 });
+      expect(mocks.upload.mock.calls).toEqual(
+        withFile ? [[{ file, orgId: 60 }]] : [],
+      );
       expect(mocks.success).toHaveBeenCalledWith(
         `Successfully ${type === "ao" ? "updated" : "added"} ${type}`,
       );
@@ -3062,8 +3060,11 @@ describe.each([
       total: 3,
     });
     mount("ao", id, false);
-    await waitFor(() => expect(parentOptions()).toHaveLength(id ? 2 : 1));
-    if (id) expect(parentSelect().value).toBe(String(record.parentId));
+    await waitFor(() =>
+      expect(parentOptions().map((option) => option.value)).toEqual(
+        id ? [String(record.parentId), "3"] : ["3"],
+      ),
+    );
 
     fillFakeData();
     save();

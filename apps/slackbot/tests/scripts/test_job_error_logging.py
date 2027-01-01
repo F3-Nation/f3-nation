@@ -88,29 +88,9 @@ def _dismiss_body():
     return {"actions": [{"value": "55"}], "channel": {"id": "D123"}, "message": {"ts": "1700000000.000100"}}
 
 
-def test_failed_backblast_dismiss_lookup_logs_privately_and_changes_nothing(monkeypatch, caplog, capsys):
-    db = backblast_reminders.DbManager
-    monkeypatch.setattr(db, "get", MagicMock(side_effect=log_privacy.database_error()))
-    update = MagicMock()
-    monkeypatch.setattr(db, "update_record", update)
-    client = MagicMock()
-
-    backblast_reminders.handle_backblast_reminder_dismiss(
-        _dismiss_body(), client, logging.getLogger("tests.dismiss"), {}, SlackSettings(team_id="T123")
-    )
-
-    log_privacy.assert_private(caplog, capsys)
-    (record,) = log_privacy.error_events(caplog, "slack.backblast_reminders.event_lookup_failed")
-    assert record.json_fields["event_id"] == "55"
-    update.assert_not_called()
-    client.chat_update.assert_not_called()
-
-
 def test_failed_backblast_dismiss_message_update_logs_privately_and_keeps_dismissal(monkeypatch, caplog, capsys):
-    db = backblast_reminders.DbManager
-    monkeypatch.setattr(db, "get", lambda cls, event_id: SimpleNamespace(meta={"other": 1}))
-    update = MagicMock()
-    monkeypatch.setattr(db, "update_record", update)
+    dismiss = MagicMock()
+    monkeypatch.setattr(backblast_reminders, "dismiss_backblast", dismiss)
     client = MagicMock()
     client.chat_update.side_effect = log_privacy.slack_error("message_not_found")
 
@@ -120,12 +100,9 @@ def test_failed_backblast_dismiss_message_update_logs_privately_and_keeps_dismis
 
     log_privacy.assert_private(caplog, capsys)
     (record,) = log_privacy.error_events(caplog, "slack.backblast_reminders.dismiss_update_failed")
-    assert record.json_fields["event_id"] == "55"
+    assert record.json_fields["event_id"] == 55
     assert record.json_fields["slack_error"] == "message_not_found"
-    update.assert_called_once()
-    assert update.call_args.args[2] == {
-        backblast_reminders.EventInstance.meta: {"other": 1, "backblast_reminder_dismissed": True}
-    }
+    dismiss.assert_called_once_with(55, "already_posted")
 
 
 @pytest.fixture
