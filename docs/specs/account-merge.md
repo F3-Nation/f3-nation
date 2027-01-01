@@ -176,7 +176,9 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   sign-in accounts, sessions, OAuth codes, tokens and consents, and Strava
   connections are deleted, no profile field is copied, the old accounts are deleted, and no
   row references them. Another user's profile that names an old account as who
-  brought him or as his battle buddy names the kept account.
+  brought him or as his battle buddy names the kept account. A profile saved
+  after the merge from a form opened before it can still name the old account,
+  as it can any deleted account.
 - **AC-19** — GIVEN a completed merge THEN each old email is retired against
   the kept account, as is every email retired earlier against an old account.
   An old account stored with spaces around its email is matched by the trimmed
@@ -223,8 +225,10 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   summary is refused for the same reasons. A retired email finds no account, so
   repeating a call that already merged changes nothing. The caller's role is read from the
   database on each call, so someone who has lost it since signing in is refused.
-  Committing also needs an access token in the `Authorization` header, so
-  another site can't trigger a merge with the admin's cookie.
+  Committing also needs an `Authorization` header, which a browser won't send
+  for another site, so none can trigger a merge with the admin's cookie. The
+  caller is resolved as on every other endpoint: when a valid session cookie is
+  sent too, the cookie's user is the admin the merge is recorded with.
 
 ## 5. Roles & authorization (RBAC)
 

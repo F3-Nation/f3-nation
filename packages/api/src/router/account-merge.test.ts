@@ -2,7 +2,14 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Session } from "@acme/auth";
-import { eq, inArray, RETIRED_EMAIL_SQLSTATE, schema, sql } from "@acme/db";
+import {
+  authSchema,
+  eq,
+  inArray,
+  RETIRED_EMAIL_SQLSTATE,
+  schema,
+  sql,
+} from "@acme/db";
 import { mail, Templates } from "@acme/mail";
 import {
   F3_NATION_ORG_ID,
@@ -606,6 +613,57 @@ describe("accountMerge.adminDirectMerge", () => {
           .from(schema.attendance)
           .where(eq(schema.attendance.userId, keptId)),
       ).toEqual([{ type: "q" }]);
+    });
+
+    describe("clients in Better Auth's first registry", () => {
+      const { betterAuthOauthClient: clients, betterAuthUser: signIns } =
+        authSchema;
+      const client = {
+        id: `${tag}-client`,
+        clientId: `${tag}-client`,
+        redirectUris: ["https://example.test"],
+      };
+      const owner = async () =>
+        (
+          await db
+            .select({ userId: clients.userId })
+            .from(clients)
+            .where(eq(clients.id, client.id))
+        )[0]?.userId;
+
+      beforeEach(async () => {
+        await db.insert(signIns).values([
+          { id: String(oldId), name: "Old", email: address("old") },
+          { id: String(adminId), name: "Admin", email: address("admin") },
+        ]);
+      });
+      afterEach(async () => {
+        await db.delete(clients).where(eq(clients.id, client.id));
+      });
+
+      it("leaves one that was given to someone else meanwhile", async () => {
+        await db.insert(clients).values({ ...client, userId: String(oldId) });
+        const [result] = await whileBlocked(
+          (tx) =>
+            tx
+              .update(clients)
+              .set({ userId: String(adminId) })
+              .where(eq(clients.id, client.id)),
+          () => [merge({ commit: true })],
+        );
+        expect(result).toMatchObject({ status: "fulfilled" });
+        expect(await owner()).toBe(String(adminId));
+      });
+
+      it("moves one that was registered meanwhile", async () => {
+        const [result] = await whileBlocked(
+          (tx) =>
+            tx.insert(clients).values({ ...client, userId: String(oldId) }),
+          () => [merge({ commit: true })],
+        );
+        expect(result).toMatchObject({ status: "fulfilled" });
+        expect(await owner()).toBe(String(keptId));
+      });
     });
 
     it("refuses an account whose email changed while the merge waited", async () => {
