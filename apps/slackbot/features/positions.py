@@ -3,7 +3,7 @@ import json
 from logging import Logger
 from typing import List
 
-from f3_data_models.models import SlackUser
+from f3_data_models.models import SlackUser, User
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
@@ -137,8 +137,11 @@ class PositionViews:
 
 def _user_id_to_slack_id_map(team_id: str) -> dict:
     # Read from the database, because an account merge can move a link that the bot has cached.
-    slack_users = DbManager.find_records(SlackUser, filters=[SlackUser.slack_team_id == team_id])
-    return {su.user_id: su.slack_id for su in slack_users}
+    links = DbManager.find_join_records2(SlackUser, User, [SlackUser.slack_team_id == team_id])
+    # A merge can leave a member with a second, deactivated profile here. The one with the account's email
+    # goes last, so it is the one kept; the newest wins a tie.
+    links = sorted(links, key=lambda link: (link[0].email.strip().lower() == link[1].email.strip().lower(), link[0].id))
+    return {slack_user.user_id: slack_user.slack_id for slack_user, _ in links}
 
 
 # ---------------------------------------------------------------------------

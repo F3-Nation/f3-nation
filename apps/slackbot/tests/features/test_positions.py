@@ -3,7 +3,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
-from f3_data_models.models import SlackUser
+from f3_data_models.models import SlackUser, User
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
@@ -470,12 +470,28 @@ if __name__ == "__main__":
 
 
 class UserIdToSlackIdMapTest(unittest.TestCase):
+    def read_map(self, *links):
+        rows = [
+            (MagicMock(id=row_id, slack_id=slack_id, user_id=2, email=email), MagicMock(email="kept@example.test"))
+            for row_id, slack_id, email in links
+        ]
+        with patch("features.positions.DbManager") as db:
+            db.find_join_records2.return_value = rows
+            result = _user_id_to_slack_id_map("T123")
+        left, right, filters = db.find_join_records2.call_args.args
+        self.assertEqual((left, right), (SlackUser, User))
+        self.assertEqual([str(f) for f in filters], [str(SlackUser.slack_team_id == "T123")])
+        return result
+
     def test_reads_the_workspaces_current_links(self):
         # As after a merge moved U1 from a deleted account to account 2.
-        with patch("features.positions.DbManager") as db:
-            db.find_records.return_value = [MagicMock(user_id=2, slack_id="U1")]
-            self.assertEqual(_user_id_to_slack_id_map("T123"), {2: "U1"})
+        self.assertEqual(self.read_map((1, "U1", "old@example.test")), {2: "U1"})
 
-        model, filters = db.find_records.call_args.args[0], db.find_records.call_args.kwargs["filters"]
-        self.assertIs(model, SlackUser)
-        self.assertEqual([str(f) for f in filters], [str(SlackUser.slack_team_id == "T123")])
+    def test_prefers_the_profile_with_the_accounts_email(self):
+        old, current = (9, "U_OLD", "old@example.test"), (1, "U_CURRENT", " Kept@Example.test")
+        self.assertEqual(self.read_map(old, current), {2: "U_CURRENT"})
+        self.assertEqual(self.read_map(current, old), {2: "U_CURRENT"})
+
+    def test_prefers_the_newest_profile_when_no_email_matches(self):
+        first, newest = (1, "U_FIRST", "a@example.test"), (9, "U_NEWEST", "b@example.test")
+        self.assertEqual(self.read_map(newest, first), {2: "U_NEWEST"})
