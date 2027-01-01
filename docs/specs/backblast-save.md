@@ -131,7 +131,10 @@ rules.
   that role and the post names them. A Q from outside the workspace is listed as
   a Co-Q when the workout already has another Q. Someone removed from that field
   and searched for again is a PAX. Someone listed there whose account in that
-  Slack is also picked is named and counted once, in the higher role.
+  Slack is also picked is saved and counted once, and being listed doesn't add
+  their name to the Q line or the PAX line a second time. They get the higher of
+  their listed and picked roles, except that a listed Q replaced under AC-12
+  gets the role they were picked for.
 - **AC-12 — Slack, choosing the Q:** GIVEN a Q listed as in AC-11, WHEN the form
   opens, THEN "The Q" and "The PAX" may be left empty. WHEN someone is picked as
   the Q, THEN they replace the listed Q, who is saved as a PAX. WHEN no one is
