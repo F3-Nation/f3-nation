@@ -50,6 +50,7 @@ from utilities.database.special_queries import (
 )
 from utilities.helper_functions import (
     REGION_RECORDS,
+    _parse_view_private_metadata,
     current_date_cst,
     defuse_mentions,
     escape_mrkdwn,
@@ -71,9 +72,11 @@ from utilities.helper_functions import (
 from utilities.slack import actions, forms
 from utilities.slack import orm as slack_orm
 from utilities.slack_tokens.client import slack_client_for_team
+from utilities.slack_tokens.refresh import BotLookupError, installed_bot_ids
 from utilities.weather import weather_lines
 
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
+PAX_REQUIRED_ERROR = "Select the PAX before submitting the backblast."
 # The free-text names a backblast form takes, kept so a saved draft reopens with them.
 META_FNGS = "backblast_fngs"
 META_UNTAGGABLE_PAX = "backblast_untaggable_pax"
@@ -593,7 +596,8 @@ def build_backblast_form(
 
     user_id = safe_get(body, "user_id") or safe_get(body, "user", "id")
     trigger_id = safe_get(body, "trigger_id")
-    backblast_metadata = safe_get(body, "message", "metadata", "event_payload") or {}
+    backblast_metadata = dict(safe_get(body, "message", "metadata", "event_payload") or {})
+    backblast_metadata.pop("placeholder_q", None)
     view_metadata = safe_convert(safe_get(body, "view", "private_metadata") or "{}", json.loads)
     action_id = safe_get(body, "actions", 0, "action_id") or ""
     # Raises when the Slack user has no F3 user, so the dispatcher tells them before the form opens.
@@ -648,12 +652,13 @@ def build_backblast_form(
             # Only the relationships the form reads, so the query joins no other tables.
             joinedloads=[Attendance.slack_users, Attendance.user],
         )
+        bot_slack_id, bot_id = installed_bot_ids(region_record.team_id)
         attendance_slack_dict = {
-            r: next((s.slack_id for s in (r.slack_users or []) if s.slack_team_id == region_record.team_id), None)
+            r: bot_slack_id
+            if bot_id is not None and r.user_id == bot_id
+            else next((s.slack_id for s in (r.slack_users or []) if s.slack_team_id == region_record.team_id), None)
             for r in attendance_records
         }
-        # create a list of attendance records that are not in slack
-        attendance_non_slack_users = [r for r in attendance_records if not attendance_slack_dict[r]]
         q_list = [
             attendance_slack_dict[r]
             for r in attendance_records
@@ -664,7 +669,14 @@ def build_backblast_form(
             for r in attendance_records
             if r.attendance_type == Attendance_Type.co_q and attendance_slack_dict[r]
         ]
-        slack_pax_list = [attendance_slack_dict[r] for r in attendance_records if attendance_slack_dict[r]]
+        pax_records = [r for r in attendance_records if r.user_id != bot_id]
+        attendance_non_slack_users = [r for r in pax_records if not attendance_slack_dict[r]]
+        slack_pax_list = [attendance_slack_dict[r] for r in pax_records if attendance_slack_dict[r]]
+        if bot_slack_id and bot_slack_id in q_list and not slack_pax_list:
+            for block in backblast_form.blocks:
+                if block.action == actions.BACKBLAST_PAX:
+                    block.optional = True
+                    backblast_metadata["placeholder_q"] = bot_slack_id
 
         if already_posted or event_record.backblast_rich or event_record.backblast:
             if event_record.backblast_rich and len(event_record.backblast_rich) > 0:
@@ -696,6 +708,7 @@ def build_backblast_form(
                         ].hint = ":warning: This backblast was created in paxminer. If resaving, we recommend deleting the header lines so they are not duplicated."  # noqa: E501
         else:
             moleskin_block = None
+        submitted_count = safe_get(backblast_metadata, actions.BACKBLAST_COUNT)
         initial_backblast_data = {
             actions.BACKBLAST_TITLE: event_record.name,
             actions.BACKBLAST_INFO: f"""
@@ -716,7 +729,7 @@ def build_backblast_form(
             actions.BACKBLAST_NONSLACK_PAX: safe_get(backblast_metadata, actions.BACKBLAST_NONSLACK_PAX)
             or safe_get(event_metadata, META_UNTAGGABLE_PAX)
             or "",
-            actions.BACKBLAST_COUNT: safe_get(backblast_metadata, actions.BACKBLAST_COUNT) or None,
+            actions.BACKBLAST_COUNT: None if submitted_count == "" else submitted_count,
             # actions.BACKBLAST_EVENT_TYPE: str(event_record.event_types[0].id),  # picking the first for now
             # TODO: non-slack pax
         }
@@ -1043,6 +1056,19 @@ def _save_or_report(
         return None
 
 
+def backblast_pax_errors(body: dict) -> dict[str, str]:
+    """Keep the draft open when the Q changes. The save handler rechecks the installed app."""
+    values = safe_get(body, "view", "state", "values")
+    picker = safe_get(values, actions.BACKBLAST_PAX, actions.BACKBLAST_PAX)
+    if picker is None or picker.get("selected_users"):
+        return {}
+    placeholder_q = _parse_view_private_metadata(body).get("placeholder_q")
+    selected_q = safe_get(values, actions.BACKBLAST_Q, actions.BACKBLAST_Q, "selected_user")
+    if placeholder_q and selected_q == placeholder_q:
+        return {}
+    return {actions.BACKBLAST_PAX: PAX_REQUIRED_ERROR}
+
+
 def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     create_or_edit = "create" if safe_get(body, "view", "callback_id") == actions.BACKBLAST_CALLBACK_ID else "edit"
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
@@ -1109,8 +1135,32 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     file_ids = safe_get(backblast_data, "file_ids") or []
     selected_options = safe_get(backblast_data, actions.BACKBLAST_OPTIONS) or []
 
-    all_pax = list(set([the_q] + (the_coq or []) + pax))
-    db_users: List[SlackUser] = [get_user(p, region_record, client, logger) for p in all_pax]
+    try:
+        bot_slack_id, bot_id = installed_bot_ids(region_record.team_id)
+    except BotLookupError as error:
+        send_error_response(body=body, client=client, error=f"Backblast not saved. {error}")
+        return
+    if not pax:
+        picker = safe_get(body, "view", "state", "values", actions.BACKBLAST_PAX, actions.BACKBLAST_PAX)
+        if (
+            not bot_slack_id
+            or not the_q
+            or "selected_users" not in (picker or {})
+            or (the_q != bot_slack_id and get_user(the_q, region_record, client, logger).user_id != bot_id)
+        ):
+            send_error_response(body=body, client=client, error=PAX_REQUIRED_ERROR)
+            return
+        the_q = bot_slack_id
+        pax = []
+    all_pax = {the_q, *(the_coq or []), *pax}
+    participants = {p: get_user(p, region_record, client, logger) for p in all_pax if p != bot_slack_id}
+    if bot_id is not None:
+        participants = {p: user for p, user in participants.items() if user.user_id != bot_id}
+        pax = [p for p in pax if p in participants]
+    if bot_id in dr_pax:
+        dr_pax = [i for i in dr_pax if i != bot_id]
+        backblast_data[actions.USER_OPTION_LOAD] = [str(i) for i in dr_pax]
+    db_users: List[SlackUser] = list(participants.values())
 
     user_id = safe_get(body, "user_id") or safe_get(body, "user", "id")
     if files:
@@ -1159,11 +1209,11 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
             db_users_deduped.append(u)
             db_ids.append(u.user_id)
     db_users = db_users_deduped
-    auto_count = len(all_pax)
+    auto_count = len(participants)
     pax_names_list = [user.user_name for user in db_users]
 
     pax_formatted = get_pax(pax)
-    pax_full_list = [pax_formatted]
+    pax_full_list = [pax_formatted] if pax_formatted else []
     fngs_formatted = fngs
     fng_count = 0
     if dr_pax:
@@ -1215,7 +1265,8 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     q_user = get_user(the_q, region_record, client, logger)
     q_name = q_user.user_name
     q_url = q_user.avatar_url
-    count = count or auto_count
+    if count is None or count == "":
+        count = auto_count
 
     # Checked before anything is posted, so the Q learns by name who to remove.
     inactive_names = inactive_user_names([q_user, *the_coqs_users, *db_users])

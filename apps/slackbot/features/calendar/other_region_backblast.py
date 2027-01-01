@@ -63,6 +63,7 @@ from utilities.helper_functions import (
 from utilities.slack import actions, forms
 from utilities.slack import orm as slack_orm
 from utilities.slack_tokens.client import slack_client_for_team
+from utilities.slack_tokens.refresh import BotLookupError, installed_bot_ids
 from utilities.weather import weather_lines
 
 NOT_FOUND_TEXT = "This event no longer exists."
@@ -216,11 +217,12 @@ def open_other_region_backblast_form(
         already_saved = event.pax_count is not None
         q_id, co_q_ids = _leaders(event_instance_id, user_id)
         leader_ids = {q_id, *co_q_ids}
+        _, bot_id = installed_bot_ids(team_id)
         # A saved backblast starts from its saved attendees; otherwise from the planned HCs.
         pax = [
             a.user
             for a in _attendance(event_instance_id, not already_saved)
-            if a.user_id not in leader_ids and a.user is not None
+            if a.user_id not in leader_ids and a.user_id != bot_id and a.user is not None
         ]
         names = _names([q_id, *co_q_ids])
 
@@ -345,10 +347,17 @@ def handle_other_region_backblast_post(
     form_data: dict[str, Any] = _form().get_selected_values(body)
     # Defused as saved, not only as posted, since that region's Edit button posts these again from its own form.
     title = defuse_typed_text(form_data.get(actions.BACKBLAST_TITLE) or "")
+    target_settings = get_target_settings(event_region_id, stored=True)
+    team_id = getattr(target_settings, "team_id", None)
+    try:
+        _, bot_id = installed_bot_ids(team_id)
+    except BotLookupError as error:
+        result("Backblast not saved", str(error), constants.AlertLevel.ERROR)
+        return
     leader_ids = [q_id, *co_q_ids]
     picked = [i for i in (safe_convert(v, int) for v in form_data.get(actions.USER_OPTION_LOAD) or []) if i]
-    pax_ids = [i for i in dict.fromkeys(picked) if i not in leader_ids]
-    attendee_ids = [*leader_ids, *pax_ids]
+    pax_ids = [i for i in dict.fromkeys(picked) if i not in leader_ids and i != bot_id]
+    attendee_ids = [i for i in leader_ids if i != bot_id] + pax_ids
     untaggable = defuse_typed_text(form_data.get(actions.BACKBLAST_NONSLACK_PAX) or "")
     fngs = defuse_typed_text(form_data.get(actions.BACKBLAST_FNGS) or "")
     fng_count = fngs.count(",") + 1 if fngs else 0
@@ -423,9 +432,7 @@ def handle_other_region_backblast_post(
             # The saved photo, if any, stays: a failed copy must not wipe it.
             photo_failed = True
 
-    target_settings = get_target_settings(event_region_id, stored=True)
-    team_id = getattr(target_settings, "team_id", None)
-    names = _names(attendee_ids)
+    names = _names([*leader_ids, *pax_ids])
 
     def label(i: int) -> str:
         return user_label_in_workspace(i, team_id) if team_id else escape_mrkdwn(names.get(i, "a PAX"))

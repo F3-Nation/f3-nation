@@ -26,7 +26,7 @@ from sqlalchemy import or_, select
 
 from application.preblast.service import PreblastService
 from features.backblast import build_backblast_form
-from features.calendar import event_instance, get_preblast_action_blocks
+from features.calendar import event_instance
 from features.calendar.event_preblast import (
     _build_attendance_service,
     _build_event_instance_service,
@@ -34,7 +34,7 @@ from features.calendar.event_preblast import (
     _confirmed_ao_channel,
     _confirmed_ao_edit,
     _destination,
-    _insert_preblast_image,
+    _editor_content,
     _send_preblast_blocks,
     build_event_preblast_form,
     build_preblast_info,
@@ -57,7 +57,6 @@ from scripts.calendar_images import mrkdwn_sections, special_events_text
 from utilities import constants, storage
 from utilities.builders import send_error_response
 from utilities.constants import (
-    LEADER_ATTENDANCE_TYPES,
     MAX_CALENDAR_WEEKS,
     SLACK_SELECT_OPTION_LIMIT,
     WEEK_LABELS,
@@ -92,6 +91,7 @@ from utilities.helper_functions import (
 )
 from utilities.slack import actions, orm
 from utilities.slack_tokens.client import slack_client_for_team
+from utilities.slack_tokens.refresh import BotLookupError
 
 SLACK_MODAL_BLOCK_LIMIT = 100
 # Events requested per page. A page renders fewer when they and their date headers would pass the modal limit.
@@ -1213,19 +1213,7 @@ def _update_preblast_post(
     """
     if not preblast_info.event_record.preblast_ts:
         return
-    # build_preblast_info returns attendance records as dicts.
-    q_list = [r["user_id"] for r in preblast_info.attendance_records if r["attendance_type"] in LEADER_ATTENDANCE_TYPES]
-    # preblast_blocks are already Slack block dicts; only the buttons need converting.
-    blocks = list(preblast_info.preblast_blocks) + [
-        b.as_form_field()
-        for b in get_preblast_action_blocks(has_q=len(q_list) > 0, event_instance_id=event_instance_id)
-    ]
-    _insert_preblast_image(blocks, preblast_info.event_record.meta)
-    metadata = {
-        "event_instance_id": event_instance_id,
-        "attendees": [r["user_id"] for r in preblast_info.attendance_records],
-        "qs": q_list,
-    }
+    blocks, metadata = _editor_content(preblast_info, event_instance_id)
     # Stored as a number; Slack needs its timestamp back with all six decimals.
     preblast_ts = f"{float(preblast_info.event_record.preblast_ts):.6f}"
     # The post may sit in a different channel from the one now configured.
@@ -1468,7 +1456,13 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
 
     if update_post:
-        preblast_info = build_preblast_info(body, client, logger, context, region_record, event_instance_id)
+        try:
+            preblast_info = build_preblast_info(body, client, logger, context, region_record, event_instance_id)
+        except BotLookupError:
+            send_error_response(
+                body=body, client=client, error="Your change was saved, but the preblast couldn't be updated."
+            )
+            return
         _update_preblast_post(
             client,
             logger,
@@ -1545,7 +1539,9 @@ def _handle_other_region_event(
             target_settings = get_target_settings(event_region_id)
             view_settings = copy.copy(region_record)
             view_settings.preblast_moleskin_template = getattr(target_settings, "preblast_moleskin_template", None)
-            preblast_info = build_preblast_info(None, client, logger, context, view_settings, event_instance_id)
+            preblast_info = build_preblast_info(
+                None, client, logger, context, view_settings, event_instance_id, host_settings=target_settings
+            )
             preblast_blocks = foreign_references_as_text(
                 preblast_info.preblast_blocks,
                 getattr(target_settings, "team_id", None),

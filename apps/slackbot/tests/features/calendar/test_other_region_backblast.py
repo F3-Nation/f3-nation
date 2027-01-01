@@ -139,6 +139,10 @@ def brook(monkeypatch):
     state.database.get.side_effect = get
     state.database.find_records.side_effect = find_records
     monkeypatch.setattr(orb, "DbManager", state.database)
+    sessions = MagicMock()
+    state.bot_query = sessions.return_value.__enter__.return_value.execute
+    state.bot_query.return_value.one_or_none.return_value = None
+    monkeypatch.setattr("utilities.slack_tokens.refresh.session_scope", sessions)
     # Mentions written in either workspace resolve to no F3 name here, so they read "a PAX".
     preblast_database = MagicMock()
     preblast_database.find_join_records2.return_value = []
@@ -234,6 +238,24 @@ def test_a_saved_backblast_starts_from_its_saved_attendees_and_text(brook):
     assert "saved" in text and "brook template" not in text
     count = next(b for b in view["blocks"] if b.get("block_id") == actions.BACKBLAST_COUNT)
     assert count["element"]["initial_value"] == "4"
+
+
+@pytest.mark.parametrize("saved_count", [None, 0, 5])
+def test_the_host_app_is_left_out_of_planned_and_saved_pax_without_guessing_the_total(brook, saved_count):
+    brook.bot_query.return_value.one_or_none.return_value = ("U_BROOK_50", 50)
+    brook.event.pax_count = saved_count
+    brook.planned.append(_attendance(51, Attendance_Type.pax, "Far Pax"))
+    brook.actual = [_attendance(i, Attendance_Type.pax, USERS[i], is_planned=False) for i in (50, 51)]
+    client = _loading_client()
+
+    orb.open_other_region_backblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7)
+
+    view = _opened_view(client)
+    assert "*Q:* Visitor, Co Visitor" in json.dumps(view)
+    elements = {b.get("block_id"): b["element"] for b in view["blocks"] if "element" in b}
+    assert [o["value"] for o in elements[actions.USER_OPTION_LOAD]["initial_options"]] == ["51"]
+    assert elements[actions.BACKBLAST_COUNT].get("initial_value") == (None if saved_count is None else str(saved_count))
+    assert "T_200" in brook.bot_query.call_args.args[0].compile().params.values()
 
 
 def test_a_region_with_nowhere_to_post_gets_a_form_that_only_saves(brook):
@@ -375,6 +397,77 @@ def test_send_now_posts_in_that_regions_channel_and_saves_the_attendees(brook):
     assert _result(client)[0] == "Complete!"
 
 
+@pytest.mark.parametrize(
+    ("role", "typed", "exclude", "expected"),
+    [
+        (Attendance_Type.q, None, True, 4),
+        (Attendance_Type.co_q, "", False, 4),
+        (Attendance_Type.pax, None, False, 4),
+        (Attendance_Type.q, "0", False, 0),
+        (Attendance_Type.co_q, "8", True, 8),
+    ],
+)
+def test_another_regions_post_counts_only_participants_but_keeps_the_host_app_as_leader(
+    brook, monkeypatch, role, typed, exclude, expected
+):
+    monkeypatch.setitem(USERS, 43, "Placeholder")
+    brook.bot_query.return_value.one_or_none.return_value = ("U_BROOK_43", 43)
+    brook.planned[1] = _attendance(43, role, "Placeholder")
+    if role == Attendance_Type.q:
+        brook.planned[0].attendance_type = Attendance_Type.co_q
+    vault = "exclude_from_pax_vault"
+    body = _submit_body(
+        pax=("43", "50", "51"),
+        **{
+            actions.BACKBLAST_COUNT: {"type": "number_input", "value": typed},
+            actions.BACKBLAST_OPTIONS: {
+                "type": "checkboxes",
+                "selected_options": [{"value": vault}] if exclude else [],
+            },
+        },
+    )
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    fields = brook.save.call_args.args[0]
+    assert fields["paxCount"] == expected
+    assert fields["paxUserIds"] == [50, 51]
+    assert fields["qUserId"] == (43 if role == Attendance_Type.q else 42)
+    assert fields["coQUserIds"] == {Attendance_Type.q: [42], Attendance_Type.co_q: [43], Attendance_Type.pax: []}[role]
+    assert fields["meta"].get(vault) is (True if exclude else None)
+    assert {
+        Attendance_Type.q: "Q: Placeholder, Visitor",
+        Attendance_Type.co_q: "Q: Visitor, Placeholder",
+        Attendance_Type.pax: "Q: Visitor",
+    }[role] in fields["backblast"].splitlines()
+    assert "PAX: Brook Pax, Far Pax, Newbie" in fields["backblast"].splitlines()
+    assert f"COUNT: {expected}" in fields["backblast"].splitlines()
+    post = brook.target_client.chat_postMessage.call_args.kwargs
+    lines = post["blocks"][0]["text"]["text"].splitlines()
+    assert {
+        Attendance_Type.q: "*Q*: <@U_BROOK_43>, Visitor",
+        Attendance_Type.co_q: "*Q*: Visitor, <@U_BROOK_43>",
+        Attendance_Type.pax: "*Q*: Visitor",
+    }[role] in lines
+    assert "*PAX*: <@U_BROOK_50>, Far Pax, Newbie" in lines
+    assert f"*COUNT*: {expected}" in lines
+    assert brook.cross_post.call_args.kwargs["user_ids"] == [42, 50, 51]
+    assert "T_200" in brook.bot_query.call_args.args[0].compile().params.values()
+
+
+def test_a_missing_host_workspace_never_substitutes_the_viewers_installation(brook):
+    brook.settings = None
+    brook.bot_query.return_value.one_or_none.return_value = ("U_HOME_43", 43)
+
+    orb.handle_other_region_backblast_post(_submit_body(), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    fields = brook.save.call_args.args[0]
+    assert fields["paxCount"] == 5
+    assert fields["coQUserIds"] == [43]
+    assert "Q: Visitor, Co Visitor" in fields["backblast"].splitlines()
+    brook.bot_query.assert_not_called()
+
+
 def test_the_downrange_sender_name_is_not_escaped(brook, monkeypatch):
     monkeypatch.setitem(USERS, 42, "Salt & Pepper")
 
@@ -448,6 +541,19 @@ def test_a_refused_save_takes_the_post_down_in_that_region(brook, status, reason
     assert "removed from Slack" in text
     brook.cross_post.assert_not_called()
     brook.bot_log.assert_not_called()
+
+
+def test_failed_bot_lookup_stops_a_visiting_q_before_saving_or_posting(brook):
+    brook.bot_query.side_effect = TimeoutError()
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    brook.save.assert_not_called()
+    brook.target_client.chat_postMessage.assert_not_called()
+    title, text = _result(client)
+    assert title == "Backblast not saved"
+    assert "try again" in text.lower()
 
 
 def test_an_inactive_attendee_is_named_and_nothing_is_saved_or_posted(brook):

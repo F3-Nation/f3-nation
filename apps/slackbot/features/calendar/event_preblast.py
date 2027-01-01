@@ -68,6 +68,7 @@ from utilities.helper_functions import (
     upload_files_to_storage,
 )
 from utilities.slack import actions, orm
+from utilities.slack_tokens.refresh import BotLookupError, installed_bot_ids
 
 DEFAULT_PREBLAST = {
     "type": "rich_text",
@@ -135,6 +136,7 @@ class PreblastInfo:
     action_blocks: list[dict[str, Any]]
     user_is_q: bool = False
     attendance_slack_dict: dict[int, str] | None = None
+    hc_user_ids: list[int] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -838,16 +840,20 @@ def handle_event_preblast_edit(
         )
         repost = update_mode == "Repost preblast" if update_mode else False
 
-        send_preblast(
-            body,
-            client,
-            logger,
-            context,
-            region_record,
-            event_instance_id,
-            repost=repost,
-            warning=PREBLAST_IMAGE_UPLOAD_FAILED_TEXT if image_upload_failed else None,
-        )
+        warning = PREBLAST_IMAGE_UPLOAD_FAILED_TEXT if image_upload_failed else None
+        try:
+            send_preblast(
+                body, client, logger, context, region_record, event_instance_id, repost=repost, warning=warning
+            )
+        except BotLookupError as error:
+            update_submission_wait_view(
+                client=client,
+                title="Preblast not posted",
+                text=f"Preblast saved but not posted. {error} {warning or ''}".strip(),
+                level=constants.AlertLevel.ERROR,
+                logger=logger,
+                view_id=submission_view_id,
+            )
 
     elif image_upload_failed:
         update_submission_wait_view(
@@ -1178,9 +1184,12 @@ def _editor_content(preblast_info: PreblastInfo, event_instance_id: int):
 
     _insert_preblast_image(blocks, preblast_info.event_record.meta)
 
+    hc_user_ids = getattr(preblast_info, "hc_user_ids", None)
+    if hc_user_ids is None:
+        hc_user_ids = [r.get("user_id") for r in preblast_info.attendance_records]
     metadata_dict = {
         "event_instance_id": event_instance_id,
-        "attendees": [r.get("user_id") for r in preblast_info.attendance_records],
+        "attendees": hc_user_ids,
         "qs": [r.get("user_id") for r in q_list],
     }
 
@@ -1223,6 +1232,7 @@ def send_preblast(
     # By workspace, not object: a cache miss hands back a second copy of the same workspace's settings.
     same_workspace = post_settings.team_id == region_record.team_id
     # Attendance mentions resolve in the posting workspace; the submitter is looked up only in their own.
+    submission_view_id = safe_get(body, "submission_view_id") or safe_get(body, "view", "id")
     preblast_info = build_preblast_info(
         body if same_workspace else None, post_client, logger, context, post_settings, event_instance_id
     )
@@ -1426,7 +1436,6 @@ def send_preblast(
         title = "Photo not shown"
     else:
         title = "Complete!"
-    submission_view_id = safe_get(body, "submission_view_id") or safe_get(body, "view", "id")
     if submission_view_id:
         update_submission_wait_view(
             client=client,
@@ -1450,6 +1459,8 @@ def build_preblast_info(
     context: dict = None,
     region_record: SlackSettings = None,
     event_instance_id: int = None,
+    *,
+    host_settings: SlackSettings | None = None,
 ) -> PreblastInfo:
     """Build preblast info using API services instead of DbManager."""
     logger = logger or logging.getLogger(__name__)
@@ -1543,10 +1554,16 @@ def build_preblast_info(
             }
         )
 
-    # Build HC list with Slack mentions
-    hc_mentions = [_format_attendance_user(att, attendance_slack_dict) for att in attendance_data]
+    # Mentions use the viewer's workspace, but participation depends on the event's host.
+    host = host_settings or region_record
+    bot_id = None
+    if host and attendance_data and host.org_id == (event.org_parent_id or event.org_id):
+        _, bot_id = installed_bot_ids(host.team_id)
+    hcs = [att for att in attendance_data if att.user_id != bot_id]
+    hc_mentions = [_format_attendance_user(att, attendance_slack_dict) for att in hcs]
     hc_list = " ".join(hc_mentions) if hc_mentions else "None"
-    hc_count = len({att.user_id for att in attendance_data})
+    hc_user_ids = [att.user_id for att in hcs]
+    hc_count = len(set(hc_user_ids))
 
     # Build location display with channel link and maps link
     location_display = ""
@@ -1611,6 +1628,7 @@ def build_preblast_info(
         action_blocks=action_blocks,
         user_is_q=user_is_q,
         attendance_slack_dict=attendance_slack_dict,
+        hc_user_ids=hc_user_ids,
     )
 
 
@@ -1795,20 +1813,7 @@ def _refresh_posted_preblast(
                 region_record, preblast_info
             )
             current_ts = f"{latest.preblast_ts:.6f}"
-            q_id_list = [
-                r.get("user_id")
-                for r in preblast_info.attendance_records
-                if r.get("attendance_type") in LEADER_ATTENDANCE_TYPES
-            ]
-            metadata = {
-                "event_instance_id": event_instance_id,
-                "attendees": [r.get("user_id") for r in preblast_info.attendance_records],
-                "qs": q_id_list,
-            }
-            button_blocks = get_preblast_action_blocks(has_q=len(q_id_list) > 0, event_instance_id=event_instance_id)
-            blocks = list(preblast_info.preblast_blocks) + [b.as_form_field() for b in button_blocks]
-            _insert_preblast_image(blocks, preblast_info.event_record.meta)
-
+            blocks, metadata = _editor_content(preblast_info, event_instance_id)
             metadata["preblast_channel_id"] = preblast_channel
 
             response = None

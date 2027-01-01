@@ -38,6 +38,7 @@ from infrastructure.api_client.event_instance_repository import (
 )
 from infrastructure.api_client.exceptions import F3ApiError, F3ApiNotFoundError
 from utilities.slack import actions
+from utilities.slack_tokens.refresh import BotLookupError
 
 
 def _make_instance(
@@ -790,6 +791,51 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         r = MagicMock()
         r.org_id = 10
         return r
+
+    def test_new_event_with_failed_app_lookup_tells_the_creator_by_dm(self):
+        body = {
+            "user": {"id": "U123"},
+            "submission_view_id": "V_CLOSED",
+            "view": {
+                "private_metadata": '{"is_preblast": "True"}',
+                "blocks": [
+                    {"block_id": CALENDAR_ADD_EVENT_INSTANCE_LOCATION, "element": {}},
+                    {"block_id": CALENDAR_ADD_EVENT_INSTANCE_TYPE, "element": {}},
+                ],
+                "state": {
+                    "values": {
+                        field: {field: value}
+                        for field, value in (
+                            (CALENDAR_ADD_EVENT_INSTANCE_NAME, {"type": "plain_text_input", "value": "Carpool"}),
+                            (
+                                CALENDAR_ADD_EVENT_INSTANCE_START_DATE,
+                                {"type": "datepicker", "selected_date": "2026-07-25"},
+                            ),
+                            (CALENDAR_ADD_EVENT_INSTANCE_START_TIME, {"type": "timepicker", "selected_time": "06:00"}),
+                        )
+                    }
+                },
+            },
+        }
+        client = MagicMock()
+        with (
+            patch("features.calendar.event_instance.get_user", return_value=SimpleNamespace(user_id=99)),
+            patch("features.calendar.event_instance._build_event_instance_service") as events,
+            patch("features.calendar.event_instance.post_bot_log"),
+            patch("features.calendar.event_preblast._build_attendance_service") as attendance,
+            patch("features.calendar.event_preblast.build_preblast_info", side_effect=BotLookupError),
+        ):
+            events.return_value.create_instance.return_value = _make_instance(id=42)
+            handle_event_instance_add(body, client, MagicMock(), {}, self._region_record())
+
+        events.return_value.create_instance.assert_called_once()
+        attendance.return_value.take_q.assert_called_once_with(42, 99)
+        client.views_update.assert_not_called()
+        client.chat_postMessage.assert_called_once()
+        dm = client.chat_postMessage.call_args.kwargs
+        assert dm["channel"] == "U123"
+        assert "event was created" in dm["text"] and "not posted" in dm["text"]
+        assert "Don't create" in dm["text"] and "calendar" in dm["text"]
 
     @patch("features.calendar.event_instance._build_event_tag_service")
     @patch("features.calendar.event_instance._build_event_type_service")
