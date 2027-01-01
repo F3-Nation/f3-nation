@@ -93,9 +93,9 @@ run "one_line_alerts_page_once_per_30_minutes" {
       k => [for c in p.conditions : c.condition_threshold[0].filter]
       } == {
       cloudrun_platform_failure_service = ["metric.type=\"logging.googleapis.com/user/cloudrun_platform_failure_count\" AND resource.type=\"cloud_run_revision\""]
-      cloudrun_platform_failure_job = ["metric.type=\"logging.googleapis.com/user/cloudrun_platform_failure_count\" AND resource.type=\"cloud_run_job\""]
-      error_pipeline_down_service = ["metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_revision\""]
-      error_pipeline_down_job = ["metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_job\""]
+      cloudrun_platform_failure_job     = ["metric.type=\"logging.googleapis.com/user/cloudrun_platform_failure_count\" AND resource.type=\"cloud_run_job\""]
+      error_pipeline_down_service       = ["metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_revision\""]
+      error_pipeline_down_job           = ["metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_job\""]
     }
     error_message = "Each one-line alert reads its own counter, for services and for jobs."
   }
