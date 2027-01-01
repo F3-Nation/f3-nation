@@ -1480,6 +1480,28 @@ def test_the_f3_name_of_a_downrange_pax_notifies_no_one(submission_body, posting
     assert ", ".join(names) in fields["backblast"]
 
 
+def test_escaping_downrange_names_does_not_make_the_post_too_long(submission_body, posting_context, region_record):
+    names = [f"{'&' * 40}{i:02}" for i in range(20)]
+    pax = [SimpleNamespace(id=i, f3_name=name, home_region_org=None) for i, name in enumerate(names, start=2)]
+    posting_context.db_manager.find_records.side_effect = lambda model, filters=None, **kwargs: (
+        pax if "joinedloads" in kwargs else []
+    )
+    submission_body["view"]["state"]["values"][actions.USER_OPTION_LOAD] = {
+        actions.USER_OPTION_LOAD: {
+            "type": "multi_external_select",
+            "selected_options": [{"value": str(user.id)} for user in pax],
+        }
+    }
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    header = posting_context.client.chat_postMessage.call_args_list[0].kwargs["blocks"][0]["text"]["text"]
+    assert len(header) <= backblast.SLACK_SECTION_TEXT_LIMIT
+    assert "&amp;08 and 11 more\n" in header
+    assert "*COUNT*: 21" in header
+    assert ", ".join(names) in fields["backblast"]
+
+
 def test_a_refused_edit_says_the_message_shows_unsaved_changes(submission_body, posting_context, region_record):
     posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Location is not active"}))
 
