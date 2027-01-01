@@ -172,13 +172,18 @@ client is hostile.
 
 ### Tokens and sessions
 
-- Verify with the shared `verifyAccessToken` (it pins RS256 and the issuer
-  and rejects a token with no `exp`), or with `jwtVerify` pinning the
-  algorithm and issuer and passing `requiredClaims: ["exp"]` (`jwtVerify`
-  alone accepts a token with no `exp`). Never trust a decoded payload or the
-  mere presence of a cookie.
-- Bearer verifiers check `token_use`: ID tokens share keys and issuer with
-  access tokens and are not credentials.
+- Relying parties verify this provider's access tokens with `jwtVerify`
+  pinning `algorithms: ["RS256"]`, the issuer (`<BETTER_AUTH_URL>/api/auth`),
+  the audience (`F3_API_AUDIENCE`) and `requiredClaims: ["exp"]`
+  (`jwtVerify` alone accepts a token with no `exp`), against the keys at the
+  discovery document's `jwks_uri` (`<issuer>/jwks`). Never trust a decoded
+  payload or the mere presence of a cookie.
+- The audience check is what keeps ID tokens out: they share keys and issuer
+  with access tokens, but their `aud` is the client's `client_id`. The
+  provider sets no `token_use` claim. An access token's `aud` can be an array
+  (the API audience plus `<issuer>/oauth2/userinfo` when `openid` was
+  granted), so check that it includes the audience, as `jwtVerify` does, not
+  that it equals it.
 - Never copy roles or other privilege claims from client-supplied data
   (session `update()` payloads, cookies, headers) into a token; re-read them
   from the DB. A fix for forged or over-privileged tokens also invalidates
@@ -187,9 +192,13 @@ client is hostile.
   auth-server outage never authenticates a request, but it is
   non-destructive: no forced logout and no cookie clearing on a transient
   error.
-- Each trusted issuer's `iss` and JWKS location match what relying parties
-  compute (that issuer's bare origin and `/.well-known/jwks.json`), pinned by
-  a test that verifies a real token.
+- The issuer, `jwks_uri` and token claims are pinned by
+  `__tests__/lib/provider.test.ts`, which verifies real tokens against the
+  published keys. Change them only together with every relying party.
+- The API's bearer check (`packages/api/src/shared.ts`) and
+  `verifyAccessToken` in `packages/sso-old` still verify auth2's tokens
+  (bare-origin issuer, `/.well-known/jwks.json`, `token_use`). They don't
+  accept this provider's tokens; moving the API over is its own change.
 - Classify `jose` errors by `err.code`, not `name` or message (minification
   breaks names).
 - The provider is an OpenID Connect provider only. An authorize

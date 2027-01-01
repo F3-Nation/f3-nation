@@ -145,6 +145,13 @@ stored signing keys, so the script refuses to replace a stored value unless
 rollback. It also stops without changing anything unless the service runs as
 `cloudrun-identity`, the account every release deploys with.
 
+If `better-auth-secret` exists but has no enabled version (an earlier run
+stopped between creating it and adding its value, another run is in progress,
+or its versions were disabled), the script stops and changes nothing. If a
+disabled version holds the value the signing keys were encrypted with, enable
+it. Otherwise, once no other run is going and `identity.jwks` is empty, run
+the script again with `RECOVER_BETTER_AUTH_SECRET=1`.
+
 A new environment goes in this order:
 
 1. Set up the project with [GCP app setup](../../docs/GCP_APP_SETUP.md):

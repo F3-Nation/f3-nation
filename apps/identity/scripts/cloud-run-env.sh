@@ -44,7 +44,8 @@ REGION="us-central1"
 # Secrets this service OWNS: pushed here. Only the provider reads
 # BETTER_AUTH_SECRET. It encrypts the stored signing keys, so an existing value
 # is never replaced unless ROTATE_BETTER_AUTH_SECRET=1 is set, and earlier
-# versions are kept for a rollback.
+# versions are kept for a rollback. A secret that exists with no enabled
+# version stops the script until RECOVER_BETTER_AUTH_SECRET=1 is set.
 declare -A SECRET_MAP=(
   [BETTER_AUTH_SECRET]="better-auth-secret"
 )
@@ -183,7 +184,7 @@ push_secret() {
     gcloud secrets create "$secret_id" --project "$project" --replication-policy="automatic" \
       || { echo " [$var] ERROR: Could not create $secret_id; nothing was added. Run the script again." >&2; exit 1; }
     echo -n "$value" | gcloud secrets versions add "$secret_id" --project "$project" --data-file=- \
-      || { echo " [$var] ERROR: Could not add the first version of $secret_id." >&2; exit 1; }
+      || { echo " [$var] ERROR: Could not add the first version of $secret_id. The next run stops until you recover it (see its message)." >&2; exit 1; }
 
     echo " [$var] Granting access to Cloud Run service account."
     gcloud secrets add-iam-policy-binding "$secret_id" \
@@ -216,6 +217,19 @@ push_secret() {
   local enabled
   enabled="$(gcloud secrets versions list "$secret_id" --project "$project" --filter=state:ENABLED --limit=1 --format='value(name)')" \
     || { echo " [$var] ERROR: Could not list the versions of $secret_id; nothing was changed." >&2; exit 1; }
+  # A secret with no enabled version is an interrupted setup (the create
+  # went through, the first version didn't), another run of this script that
+  # is between those two steps right now, or a secret whose versions were
+  # disabled or destroyed. Only a person can tell those apart, so stop:
+  # adding a version here could encrypt the signing keys with a value the
+  # other run, or a version someone meant to re-enable, doesn't match.
+  if [[ -z "$enabled" && "${RECOVER_BETTER_AUTH_SECRET:-}" != "1" ]]; then
+    echo " [$var] ERROR: $secret_id exists but has no enabled version; nothing was changed." >&2
+    echo " [$var] An earlier run may have stopped after creating it, another run may be in progress, or its versions were disabled or destroyed." >&2
+    echo " [$var] If a disabled version holds the value the stored signing keys were encrypted with, enable that version instead (gcloud secrets versions enable)." >&2
+    echo " [$var] Otherwise, only once no other run is going and the provider's jwks table is empty (select count(*) from identity.jwks), run again with RECOVER_BETTER_AUTH_SECRET=1." >&2
+    exit 1
+  fi
   existing=""
   if [[ -n "$enabled" ]]; then
     existing="$(gcloud secrets versions access latest --secret="$secret_id" --project "$project")" \
