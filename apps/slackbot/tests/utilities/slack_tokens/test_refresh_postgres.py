@@ -408,6 +408,12 @@ class _FakeHttpResponse:
 @pytest.mark.parametrize(
     "first, attempts, failure",
     [
+        ("internal_error", 2, None),
+        ("fatal_error", 2, None),
+        ("service_unavailable", 1, SlackTokenRotationError),
+        ("request_timeout", 1, SlackTokenRotationError),
+        ("ratelimited", 1, SlackTokenRotationError),
+        ("limited_internal", 1, SlackTokenRotationError),
         ("deep", 2, None),
         ("deep_twice", 2, refresh.IncompleteRotation),
         ("reject_missing", 1, SlackTokenRotationError),
@@ -498,8 +504,18 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
                 raise aiohttp.ServerDisconnectedError("private-marker")
             if first == "rate_limit":
                 return _FakeHttpResponse({}, 429)
-            if first == "invalid_refresh_token":
-                return _FakeHttpResponse({"ok": False, "error": first})
+            if first == "limited_internal":
+                return _FakeHttpResponse({"ok": False, "error": "internal_error"}, 429)
+            if first in (
+                "invalid_refresh_token",
+                "internal_error",
+                "fatal_error",
+                "request_timeout",
+                "ratelimited",
+                "service_unavailable",
+            ):
+                status = {"fatal_error": 500, "service_unavailable": 503}.get(first, 200)
+                return _FakeHttpResponse({"ok": False, "error": first}, status)
             if first in ("blank_access", "blank_refresh"):
                 body["access_token" if first == "blank_access" else "refresh_token"] = "   "
             elif first in ("fractional", "overflow"):
@@ -533,6 +549,21 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
         assert "slack.token.refresh_failed" not in _events(caplog)
     assert len(requests) == attempts
     assert _events(caplog).count("slack.token.refresh_retry") == attempts - 1
+    reasons = {
+        "internal_error": "server_error",
+        "fatal_error": "server_error",
+        "disconnect": "transport",
+        "unreadable": "unreadable",
+        "missing_refresh": "incomplete",
+        "slow": "transport",
+        "deep": "unreadable",
+    }
+    if first in reasons:
+        event = "slack.token.refresh_failed" if first == "slow" else "slack.token.refresh_retry"
+        [fields] = [r.json_fields for r in caplog.records if getattr(r, "json_fields", {}).get("event") == event]
+        assert fields["reason"] == reasons[first]
+        if first == "slow":
+            assert fields["retry_skipped"] == "insufficient_time"
     assert all(request["refresh_token"] == STORED_REFRESH for request in requests)
     for secret in (STORED_REFRESH, NEW_TOKEN, NEW_REFRESH, "client-secret-value", "private-marker"):
         assert secret not in caplog.text

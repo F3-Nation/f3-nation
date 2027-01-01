@@ -111,8 +111,10 @@ def test_find_bot_returns_stored_token_when_refresh_fails(isolated_postgres, mon
     assert bot.bot_refresh_token is None
 
 
-@pytest.mark.parametrize("error, attempts", [(URLError("unreachable"), 1), (TimeoutError("timed out"), 2)])
-def test_find_bot_returns_stored_token_when_slack_is_unreachable(isolated_postgres, monkeypatch, error, attempts):
+@pytest.mark.parametrize(
+    "error, attempts", [(URLError("unreachable"), 1), (TimeoutError("timed out"), 2), (refresh.IncompleteRotation(), 2)]
+)
+def test_find_bot_returns_stored_token_when_renewal_fails(isolated_postgres, monkeypatch, error, attempts):
     _seed(isolated_postgres, expires_in=timedelta(minutes=30))
     failing = FakeRotator(error=error)
     monkeypatch.setattr(refresh, "_rotator", lambda: failing)

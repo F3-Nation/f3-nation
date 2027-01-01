@@ -38,10 +38,10 @@ def refresh_expiring_tokens() -> dict[str, int]:
       selection. Every refresh issues a new expiry, and comparing expiries
       rather than tokens keeps this script out of the token-access boundary.
     - `skipped`: the expiry is unchanged (the lock timed out, or the save guard
-      or Slack's rotator left the token as it was), or the row no longer holds
-      a token.
-    - `failed`: refreshing raised. Each failure is logged with the error type
-      only, as `slack.token.refresh_failed` or `slack.token.decrypt_failed`.
+      refused the write, or renewal was no longer due), or the row no longer
+      holds a token.
+    - `failed`: refreshing raised, including when Slack repeatedly returns the wrong
+      token type. Failures are logged as `slack.token.refresh_failed` or `slack.token.decrypt_failed`.
 
     `slack.token.sweep_complete` carries the counts, at WARNING when any
     workspace failed.
