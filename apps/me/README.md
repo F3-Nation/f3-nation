@@ -49,7 +49,7 @@ Current auth flow:
 1. `/api/auth/login` delegates to `handleLoginRoute` from `@f3nation/sso-next-old`, which generates CSRF + PKCE values, stores short-lived OAuth cookies, and redirects to the auth server. The app owns the cookie names and `flowCookieMaxAge`.
 2. `/api/auth/callback` delegates to `handleCallbackRoute` from `@f3nation/sso-next-old`. The app supplies a custom adapter that wraps `@f3nation/sso-old` with structured logging, and owns cookie names/lifetimes, the error redirect target, and the `validateUser` hook.
 3. `src/proxy.ts` refreshes the access token when needed using the refresh token.
-4. Server-side routes call the F3 API with `Authorization: Bearer <access_token>`.
+4. Server-side routes call the F3 API with `Authorization: Bearer <access_token>`. The account merge decline routes send no user token: the email link's token is the credential.
 5. `/api/auth/logout` delegates to `handleLogoutRoute` from `@f3nation/sso-next-old`, which revokes the refresh token, clears all auth cookies, and returns `{ ok, redirectTo }` JSON so the client can navigate to the auth-server's post-logout endpoint.
 
 The `@f3nation/sso-next-old` adapter handles the shared protocol mechanics (PKCE, state validation, token exchange, cookie writes). The app owns all policy decisions: cookie names and lifetimes, redirect targets, role/user validation, and per-event logging.

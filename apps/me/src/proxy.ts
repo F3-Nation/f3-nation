@@ -11,7 +11,17 @@ import { sso } from "@/lib/auth/oauth";
 import { env } from "@/env";
 import { logDebug, logWarn } from "@/lib/logging";
 
-const PUBLIC_PATHS = ["/", "/api/auth/login", "/api/auth/callback", "/health"];
+const PUBLIC_PATHS = [
+  "/",
+  "/api/auth/login",
+  "/api/auth/callback",
+  "/health",
+  // Opened from an email by someone who may have no session. The link's token is
+  // the credential, and the API checks it.
+  "/account-merge/decline",
+  "/api/account-merge/decline",
+  "/api/account-merge/decline/view",
+];
 /**
  * A Breakdown address, `/<year>`. It is the one page behind sign-in that a
  * visitor without a session is let through to: the page shows him an

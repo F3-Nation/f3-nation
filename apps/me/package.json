@@ -25,6 +25,7 @@
     "@f3nation/health": "workspace:*",
     "@f3nation/sso-next-old": "workspace:*",
     "@orpc/client": "catalog:",
+    "@orpc/experimental-ratelimit": "catalog:",
     "@orpc/server": "catalog:",
     "@t3-oss/env-nextjs": "catalog:",
     "next": "catalog:",

@@ -322,7 +322,7 @@ export const resolveMergeAccounts = async (
   { keptEmail, oldEmails }: { keptEmail: string; oldEmails: string[] },
 ): Promise<{ kept: MergeAccountRef; olds: MergeAccountRef[] }> => {
   const uniqueOldEmails = [...new Set(oldEmails.map((e) => e.toLowerCase()))];
-  if (uniqueOldEmails.includes(keptEmail.toLowerCase()))
+  if (uniqueOldEmails.map(comparableEmail).includes(comparableEmail(keptEmail)))
     throw refuseMerge(
       "BAD_REQUEST",
       AccountMergeRefusal.keptEmailListedAsOld,
@@ -700,7 +700,7 @@ const readMerge = async (
  * An email is proven once verified, or once its override hold ends. Until then
  * it blocks nobody, because anyone can list anyone's email.
  */
-const emailIsProven = () => {
+export const emailIsProven = () => {
   const emails = schema.accountMergeRequestEmails;
   return or(
     eq(emails.status, "verified"),

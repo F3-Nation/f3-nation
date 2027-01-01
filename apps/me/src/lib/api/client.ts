@@ -52,18 +52,8 @@ async function readBody(
   }
 }
 
-/**
- * Per-request cached oRPC client factory.
- *
- * Reads the authenticated user's OAuth access token from cookies and creates
- * a typed oRPC client pointed at F3_API_BASE_URL. The React cache() ensures
- * at most one client is created per server request.
- */
-const getApiClient = cache(async (): Promise<RouterClient<typeof router>> => {
-  const cookieStore = await cookies();
-  const accessToken = cookieStore.get(ACCESS_TOKEN_COOKIE_NAME)?.value;
-  if (!accessToken) throw new Error("Missing access token");
-
+/** A typed oRPC client pointed at F3_API_BASE_URL, signed in if given a token. */
+const createApiClient = (accessToken?: string): RouterClient<typeof router> => {
   const link = new RPCLink({
     url: env.F3_API_BASE_URL,
     fetch: async (input, init) => {
@@ -91,7 +81,8 @@ const getApiClient = cache(async (): Promise<RouterClient<typeof router>> => {
       }
 
       input.headers.set(Header.Client, Client.F3_ME);
-      input.headers.set(Header.Authorization, `Bearer ${accessToken}`);
+      if (accessToken)
+        input.headers.set(Header.Authorization, `Bearer ${accessToken}`);
 
       try {
         const response = await fetch(input, {
@@ -154,6 +145,18 @@ const getApiClient = cache(async (): Promise<RouterClient<typeof router>> => {
   });
 
   return createORPCClient<RouterClient<typeof router>>(link);
+};
+
+/**
+ * Per-request cached client for the signed-in user, from the OAuth access token
+ * in the cookies. The React cache() ensures at most one client is created per
+ * server request.
+ */
+const getApiClient = cache(async (): Promise<RouterClient<typeof router>> => {
+  const cookieStore = await cookies();
+  const accessToken = cookieStore.get(ACCESS_TOKEN_COOKIE_NAME)?.value;
+  if (!accessToken) throw new Error("Missing access token");
+  return createApiClient(accessToken);
 });
 
 interface ApiErrorLike {
@@ -280,3 +283,11 @@ export async function getUsers(options: {
   });
   return result.users;
 }
+
+/** What a "This wasn't me" link is about. The token is the credential. */
+export const getMergeDecline = (token: string) =>
+  createApiClient().accountMerge.getDecline({ token });
+
+/** Declines the account merge a "This wasn't me" link is about. */
+export const declineMerge = (token: string) =>
+  createApiClient().accountMerge.decline({ token });

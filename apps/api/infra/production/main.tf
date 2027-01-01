@@ -106,9 +106,11 @@ module "app" {
     NEXT_PUBLIC_API_URL      = "https://api.f3nation.com"
     NEXT_PUBLIC_ADMIN_URL    = "https://admin.f3nation.com"
     NEXT_PUBLIC_MAP_URL      = "https://map.f3nation.com"
+    NEXT_PUBLIC_ME_URL       = "https://me.f3nation.com"
     AUTH_TRUSTED_ISSUERS     = "https://auth2.f3nation.com,https://auth3.f3nation.com"
     AUTH_TRUSTED_CLIENT_IDS  = "f3-me-prod,f3-admin-prod"
     EMAIL_FROM               = "F3 Support <support@f3nation.com>"
+    EMAIL_IT_DESTINATIONS    = "it@f3nation.com"
     EMAIL_REGION_IN_A_BOX_CC = "region.in.a.box@f3nation.com"
     STRAVA_CLIENT_ID         = "185734"
   }

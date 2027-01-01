@@ -2,6 +2,7 @@ import { ORPCError } from "@orpc/server";
 import { z } from "zod";
 
 import { inArray, or, schema, sql, toAuditUserId } from "@acme/db";
+import { db } from "@acme/db/client";
 import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import { Header } from "@acme/shared/common/enums";
 
@@ -16,11 +17,26 @@ import {
   withoutPadding,
 } from "../lib/account-merge";
 import type { MergeParams, MergeTx } from "../lib/account-merge";
+import {
+  cancelMergeRequest,
+  createMergeRequest,
+  declineMergeRequest,
+  declinePageSchema,
+  getMergeDecline,
+  getMergeRequest,
+  mergeRequestSchema,
+  sendMergeCode,
+  verifyMergeCode,
+} from "../lib/account-merge-requests";
 import { getSessionRoles } from "../get-session-roles";
 import { getPgError, isForeignKeyViolationError } from "../lib/user";
 import { logError, logInfo } from "../logger";
 import type { Context } from "../shared";
-import { nationAdminProcedure } from "../shared";
+import {
+  nationAdminProcedure,
+  personalUserProcedure,
+  publicProcedure,
+} from "../shared";
 
 const DEADLOCK_SQLSTATE = "40P01";
 /**
@@ -52,10 +68,10 @@ const emailSchema = z
  * for an account with the retired email.
  */
 const refuseSlackIdentities = async (
-  db: Context["db"] | MergeTx,
+  executor: Context["db"] | MergeTx,
   olds: MergeParams["olds"],
 ) => {
-  const [identity] = await db
+  const [identity] = await executor
     .select({ id: schema.slackUsers.id })
     .from(schema.slackUsers)
     .where(
@@ -139,7 +155,177 @@ const recordDirectMerge = async (
   return request.id;
 };
 
+const requestIdSchema = z.coerce
+  .number()
+  .int()
+  .positive()
+  .max(2147483647)
+  .describe("Merge request ID. It must be the caller's own.");
+const oldEmailSchema = emailSchema.describe("An old email in the request.");
+const requestOutput = z.object({
+  request: mergeRequestSchema.describe("The merge request after the call."),
+});
+const tokenInput = z.object({
+  token: z
+    .string()
+    .min(1)
+    .max(200)
+    .describe('Token from the "This wasn\'t me" link in the email.'),
+});
+
 export const accountMergeRouter = {
+  create: personalUserProcedure
+    .input(
+      z.object({
+        oldEmails: z
+          .array(emailSchema)
+          .min(1)
+          .max(MAX_OLD_ACCOUNTS)
+          .describe(
+            `Emails of the caller's other accounts, 1 to ${MAX_OLD_ACCOUNTS}.`,
+          ),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/request",
+      tags: ["account-merge"],
+      summary: "Ask to merge other accounts into yours",
+      description:
+        "Opens a request to merge the accounts with these emails into the signed-in account. It expires after 14 days and changes no account data. Each old email then has to be proven with a code. A user has at most one open request.",
+    })
+    .output(requestOutput)
+    .handler(async ({ context: ctx, input }) => ({
+      request: await createMergeRequest(
+        ctx.db,
+        ctx.session!.id,
+        input.oldEmails,
+      ),
+    })),
+
+  get: personalUserProcedure
+    .input(
+      z
+        .object({
+          requestId: requestIdSchema
+            .optional()
+            .describe("Defaults to the caller's latest request."),
+        })
+        .optional(),
+    )
+    .route({
+      method: "GET",
+      path: "/request",
+      tags: ["account-merge"],
+      summary: "Get your merge request",
+      description:
+        "Returns the signed-in user's merge request, with each old email's status and, once at least one email is proven, what merging the proven accounts would do.",
+    })
+    .output(
+      z.object({
+        request: mergeRequestSchema
+          .nullable()
+          .describe("The request, or null if the caller never made one."),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => ({
+      request: await getMergeRequest(ctx.db, ctx.session!.id, input?.requestId),
+    })),
+
+  cancel: personalUserProcedure
+    .input(z.object({ requestId: requestIdSchema }))
+    .route({
+      method: "POST",
+      path: "/request/{requestId}/cancel",
+      tags: ["account-merge"],
+      summary: "Cancel your merge request",
+      description:
+        "Cancels an open request of the signed-in user. Its codes stop working, and each old email that was sent a code is told.",
+    })
+    .output(requestOutput)
+    .handler(async ({ context: ctx, input }) => ({
+      request: await cancelMergeRequest(
+        ctx.db,
+        ctx.session!.id,
+        input.requestId,
+      ),
+    })),
+
+  sendCode: personalUserProcedure
+    .input(z.object({ requestId: requestIdSchema, email: oldEmailSchema }))
+    .route({
+      method: "POST",
+      path: "/request/{requestId}/send-code",
+      tags: ["account-merge"],
+      summary: "Email a code to an old address",
+      description:
+        "Emails a 6-digit code to one old email of the signed-in user's open request. It works for 10 minutes and replaces the previous code. At most 5 codes are sent to one email in 24 hours, counting ones that could not be delivered.",
+    })
+    .output(requestOutput)
+    .handler(async ({ context: ctx, input }) => ({
+      request: await sendMergeCode(ctx.db, ctx.session!.id, input),
+    })),
+
+  verifyCode: personalUserProcedure
+    .input(
+      z.object({
+        requestId: requestIdSchema,
+        email: oldEmailSchema,
+        code: z
+          .string()
+          .trim()
+          .regex(/^\d{6}$/)
+          .describe("The 6-digit code from the email."),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/request/{requestId}/verify-code",
+      tags: ["account-merge"],
+      summary: "Prove an old address with its code",
+      description:
+        "Marks one old email of the signed-in user's open request as proven. After 5 wrong entries the code stops working and a new one has to be sent. Refused if another open request has already proven the email.",
+    })
+    .output(requestOutput)
+    .handler(async ({ context: ctx, input }) => ({
+      request: await verifyMergeCode(ctx.db, ctx.session!.id, input),
+    })),
+
+  // Both take the token in the body: a query string would end up in request
+  // logs.
+  getDecline: publicProcedure
+    .input(tokenInput)
+    .route({
+      method: "POST",
+      path: "/decline/view",
+      tags: ["account-merge"],
+      summary: "See the merge a decline link is about",
+      description:
+        "Returns who asked for the merge while the request is open, and only its status afterwards. Changes nothing. The token is the credential.",
+    })
+    .output(declinePageSchema)
+    .handler(({ input }) => getMergeDecline(db, input.token)),
+
+  decline: publicProcedure
+    .input(tokenInput)
+    .route({
+      method: "POST",
+      path: "/decline",
+      tags: ["account-merge"],
+      summary: "Decline a merge from its email link",
+      description:
+        "Declines the whole open request, so nothing merges, and emails the requester, the old address and F3 Nation IT. The token is the credential.",
+    })
+    .output(
+      z.object({
+        status: z.literal("declined").describe("The request's new status."),
+      }),
+    )
+    .handler(async ({ input }) => {
+      await declineMergeRequest(db, input.token);
+      return { status: "declined" as const };
+    }),
+
   adminDirectMerge: nationAdminProcedure
     .input(
       z.object({
