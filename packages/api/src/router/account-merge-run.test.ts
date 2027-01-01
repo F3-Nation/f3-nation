@@ -183,6 +183,26 @@ describe("accountMerge.merge", () => {
     ]);
   });
 
+  it("stays the latest request when an old account's own later one moves", async () => {
+    await prove("old", "second");
+    await db
+      .insert(requests)
+      .values({ keptUserId: ids.old, status: "cancelled", expiresAt: utcNow });
+
+    await merge();
+
+    expect(
+      await db
+        .select({ id: requests.id })
+        .from(requests)
+        .where(eq(requests.keptUserId, ids.kept)),
+    ).toHaveLength(2);
+    expect((await accountMerge.get({})).request).toMatchObject({
+      id: requestId,
+      status: "completed",
+    });
+  });
+
   it("merges once when it is asked twice at the same time", async () => {
     await prove("old", "second");
 
