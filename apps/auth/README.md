@@ -146,6 +146,13 @@ once first). `BETTER_AUTH_SECRET` encrypts the stored signing keys, so the
 script refuses to replace a stored value unless `ROTATE_BETTER_AUTH_SECRET=1`
 is set, and it keeps earlier versions for a rollback.
 
+If `better-auth-secret` exists but has no enabled version (an earlier run
+stopped between creating it and adding its value, another run is in progress,
+or its versions were disabled), the script stops and changes nothing. If a
+disabled version holds the value the signing keys were encrypted with, enable
+it. Otherwise, once no other run is going and `identity.jwks` is empty, run
+the script again with `RECOVER_BETTER_AUTH_SECRET=1`.
+
 The script also removes the variables only the old `f3-auth3` image read, so
 the first release in an environment goes in this order:
 
