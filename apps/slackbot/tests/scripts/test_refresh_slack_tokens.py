@@ -72,7 +72,7 @@ def test_sweep_refreshes_only_rows_in_window(isolated_postgres, monkeypatch):
     result = refresh_slack_tokens.refresh_expiring_tokens()
 
     assert calls == [("T_SOON", refresh_slack_tokens.SWEEP_WINDOW_MINUTES, "sweep")]
-    assert result == {"refreshed": 1, "failed": 0, "skipped": 0}
+    assert result == {"refreshed": 1, "failed": 0, "skipped": 0, "blocked": 0}
 
 
 @postgres_fixture.requires_postgres
@@ -86,7 +86,7 @@ def test_sweep_counts_unchanged_token_as_skipped(isolated_postgres, monkeypatch)
         lambda team_id, **_: _bot(team_id, int(stored.timestamp())),
     )
 
-    assert refresh_slack_tokens.refresh_expiring_tokens() == {"refreshed": 0, "failed": 0, "skipped": 1}
+    assert refresh_slack_tokens.refresh_expiring_tokens() == {"refreshed": 0, "failed": 0, "skipped": 1, "blocked": 0}
 
 
 @postgres_fixture.requires_postgres
@@ -95,12 +95,12 @@ def test_sweep_counts_cleared_row_as_skipped(isolated_postgres, monkeypatch):
     # The row lost its token between the selection and the refresh.
     monkeypatch.setattr(refresh_slack_tokens, "refresh_if_needed", lambda team_id, **_: None)
 
-    assert refresh_slack_tokens.refresh_expiring_tokens() == {"refreshed": 0, "failed": 0, "skipped": 1}
+    assert refresh_slack_tokens.refresh_expiring_tokens() == {"refreshed": 0, "failed": 0, "skipped": 1, "blocked": 0}
 
 
 @pytest.mark.parametrize("failed, exit_code", [(0, 0), (2, 1)])
 def test_sweep_cli_exits_non_zero_when_any_workspace_failed(monkeypatch, failed, exit_code):
-    counts = {"refreshed": 1, "failed": failed, "skipped": 0}
+    counts = {"refreshed": 1, "failed": failed, "skipped": 0, "blocked": 0}
     monkeypatch.setattr(refresh_slack_tokens, "refresh_expiring_tokens", lambda: counts)
 
     assert refresh_slack_tokens.main() == exit_code
@@ -123,7 +123,7 @@ def test_sweep_continues_after_failure(isolated_postgres, monkeypatch, caplog):
     result = refresh_slack_tokens.refresh_expiring_tokens()
 
     assert len(seen) == 2
-    assert result == {"refreshed": 1, "failed": 1, "skipped": 0}
+    assert result == {"refreshed": 1, "failed": 1, "skipped": 0, "blocked": 0}
     assert "secret-looking message" not in caplog.text
     failed = [r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.token.refresh_failed"]
     assert [r.json_fields for r in failed] == [
@@ -132,7 +132,13 @@ def test_sweep_continues_after_failure(isolated_postgres, monkeypatch, caplog):
     assert failed[0].levelno == logging.ERROR
     [complete] = [r for r in caplog.records if r.getMessage() == "slack.token.sweep_complete"]
     assert complete.levelno == logging.WARNING
-    assert complete.json_fields == {"event": "slack.token.sweep_complete", "refreshed": 1, "failed": 1, "skipped": 0}
+    assert complete.json_fields == {
+        "event": "slack.token.sweep_complete",
+        "refreshed": 1,
+        "failed": 1,
+        "skipped": 0,
+        "blocked": 0,
+    }
 
 
 @postgres_fixture.requires_postgres
@@ -144,7 +150,7 @@ def test_sweep_does_not_log_failures_refresh_already_logged(isolated_postgres, m
 
     monkeypatch.setattr(refresh_slack_tokens, "refresh_if_needed", fake_refresh)
 
-    assert refresh_slack_tokens.refresh_expiring_tokens() == {"refreshed": 0, "failed": 1, "skipped": 0}
+    assert refresh_slack_tokens.refresh_expiring_tokens() == {"refreshed": 0, "failed": 1, "skipped": 0, "blocked": 0}
     assert not [r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.token.refresh_failed"]
 
 
@@ -173,7 +179,7 @@ def test_sweep_without_key_leaves_rows(isolated_postgres, monkeypatch, caplog):
     with caplog.at_level(logging.ERROR):
         result = refresh_slack_tokens.refresh_expiring_tokens()
 
-    assert result == {"refreshed": 0, "failed": 1, "skipped": 0}
+    assert result == {"refreshed": 0, "failed": 1, "skipped": 0, "blocked": 0}
     with Session(isolated_postgres) as session:
         assert session.execute(select(SlackSpace.bot_token, SlackSpace.bot_refresh_token_encrypted)).one() == before
     assert [
@@ -203,7 +209,7 @@ def test_sweep_logs_rotator_key_error_once(isolated_postgres, monkeypatch, caplo
     with caplog.at_level(logging.ERROR):
         result = refresh_slack_tokens.refresh_expiring_tokens()
 
-    assert result == {"refreshed": 0, "failed": 1, "skipped": 0}
+    assert result == {"refreshed": 0, "failed": 1, "skipped": 0, "blocked": 0}
     failed = [r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.token.refresh_failed"]
     assert [r.json_fields for r in failed] == [
         {"event": "slack.token.refresh_failed", "team_id": "T_KEYERR", "path": "sweep", "error_type": "KeyError"}
@@ -213,7 +219,7 @@ def test_sweep_logs_rotator_key_error_once(isolated_postgres, monkeypatch, caplo
 def _sweep_returning(calls, failed):
     def sweep():
         calls.append("sweep")
-        return {"refreshed": 0, "failed": failed, "skipped": 0}
+        return {"refreshed": 0, "failed": failed, "skipped": 0, "blocked": 0}
 
     return sweep
 
@@ -271,3 +277,100 @@ def test_hourly_runner_continues_when_sweep_fails(monkeypatch):
     assert hourly_runner.run_all_hourly_scripts(run_reporting=False) is False
 
     assert calls == ["calendar"]
+
+
+@postgres_fixture.requires_postgres
+def test_hourly_rejection_skips_member_sync_until_reinstalled(isolated_postgres, monkeypatch, caplog):
+    from slack_sdk import WebClient
+
+    from tests.utilities.slack_tokens.test_refresh_postgres import _rejection
+    from utilities import constants
+    from utilities.slack_tokens.client import RotatingWebClient
+    from utilities.slack_tokens.store import SlackSpaceInstallationStore
+
+    monkeypatch.setenv("SLACK_TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(constants, "LOCAL_DEVELOPMENT", False)
+    sync = hourly_runner.update_slack_users
+    sweep = hourly_runner.refresh_slack_tokens
+    run_sync, run_sweep = sync.update_slack_users, sweep.refresh_expiring_tokens
+    silence_other_jobs(monkeypatch)
+    monkeypatch.setattr(sync, "update_slack_users", run_sync)
+    monkeypatch.setattr(sweep, "refresh_expiring_tokens", run_sweep)
+    monkeypatch.setattr(sync, "is_production_deployment", lambda: True)
+    monkeypatch.setattr(sync.DbManager, "find_records", lambda **kwargs: [])
+    teams = ["T_BLOCKED", "T_HEALTHY"]
+    spaces = [(SlackSpace(team_id=team), None) for team in teams]
+    monkeypatch.setattr(sync.DbManager, "find_join_records2", lambda *args, **kwargs: spaces)
+    for team in teams:
+        bot = _bot(team, int(time.time()) + 1800)
+        bot.bot_refresh_token = f"refresh-{team}"
+        assert refresh.save_bot_locked(bot, team_id=team)
+
+    renewals, lookups = [], []
+
+    def rotate(self, *, refresh_token, **kwargs):
+        renewals.append(refresh_token)
+        if refresh_token == "refresh-T_BLOCKED":
+            raise _rejection("invalid_refresh_token")
+        return {
+            "ok": True,
+            "token_type": "bot",
+            "access_token": "renewed",
+            "refresh_token": "renewed-refresh",
+            "expires_in": 43200,
+        }
+
+    def members(self):
+        lookups.append(self.team_id)
+        return {"members": [], "response_metadata": {}}
+
+    monkeypatch.setenv(constants.SLACK_CLIENT_ID, "test-client")
+    monkeypatch.setenv(constants.SLACK_CLIENT_SECRET, "test-secret")
+    monkeypatch.setattr(WebClient, "oauth_v2_access", rotate)
+    monkeypatch.setattr(RotatingWebClient, "users_list", members)
+    caplog.set_level(logging.INFO)
+    assert hourly_runner.run_all_hourly_scripts(run_reporting=False) is False
+    assert SlackSpaceInstallationStore().find_bot(enterprise_id=None, team_id="T_BLOCKED") is None
+    assert hourly_runner.run_all_hourly_scripts(run_reporting=False) is True
+    assert renewals == ["refresh-T_BLOCKED", "refresh-T_HEALTHY"]
+    assert lookups == ["T_HEALTHY", "T_HEALTHY"]
+    events = [getattr(record, "json_fields", {}) for record in caplog.records]
+    assert sum(e.get("event") == "slack.token.refresh_failed" for e in events) == 1
+    summaries = [e for e in events if e.get("event") == "slack.token.sweep_complete"]
+    assert [(e["failed"], e["refreshed"], e["blocked"]) for e in summaries] == [(1, 1, 0), (0, 0, 1)]
+    replacement = _bot("T_BLOCKED", int(time.time()) + 3600)
+    replacement.bot_token = "synthetic-replacement"
+    replacement.bot_refresh_token = "replacement-refresh"
+    assert refresh.save_bot_locked(replacement, team_id="T_BLOCKED")
+    assert hourly_runner.run_all_hourly_scripts(run_reporting=False) is True
+    assert renewals == ["refresh-T_BLOCKED", "refresh-T_HEALTHY", "replacement-refresh"]
+    assert lookups == ["T_HEALTHY", "T_HEALTHY", *teams]
+
+
+@postgres_fixture.requires_postgres
+def test_block_does_not_mask_decryption_failure(isolated_postgres, monkeypatch, caplog):
+    monkeypatch.setenv("SLACK_TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    _seed(isolated_postgres, "T_RETRY", timedelta(minutes=30))
+    _seed(isolated_postgres, "T_BLOCKED", timedelta(minutes=30))
+    with Session(isolated_postgres) as session:
+        row = session.scalars(select(SlackSpace).where(SlackSpace.team_id == "T_BLOCKED")).one()
+        blocked_at = datetime.now(timezone.utc)
+        row.bot_refresh_blocked_at = blocked_at
+        row.bot_refresh_error = "tokens_revoked"
+        session.commit()
+    for _ in range(2):
+        caplog.clear()
+        assert refresh_slack_tokens.refresh_expiring_tokens() == {
+            "refreshed": 0,
+            "failed": 1,
+            "skipped": 0,
+            "blocked": 1,
+        }
+        [warning] = [r for r in caplog.records if r.getMessage() == "slack.token.still_blocked"]
+        assert warning.levelno == logging.WARNING
+        assert warning.json_fields == {
+            "event": "slack.token.still_blocked",
+            "team_id": "T_BLOCKED",
+            "error_code": "tokens_revoked",
+            "blocked_at": blocked_at.isoformat(),
+        }

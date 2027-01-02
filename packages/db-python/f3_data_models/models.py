@@ -413,6 +413,8 @@ class SlackSpace(Base):
         bot_user_id (Optional[str]): The Slack user ID of the workspace's bot user.
         bot_scopes (Optional[str]): The bot's granted scopes, comma-separated as the Slack SDK stores them.
         bot_token_expires_at (Optional[datetime]): When the bot token expires. Null means the token does not rotate.
+        bot_refresh_blocked_at (Optional[datetime]): When Slack rejected renewal. While set, ignore the stored token.
+        bot_refresh_error (Optional[str]): Slack's rejection code. Null when not blocked.
         bot_refresh_token_encrypted (Optional[str]): The Slack refresh token as ciphertext only; never plaintext.
         settings (Optional[Dict[str, Any]]): Slack Bot settings for the Slack workspace.
         created (datetime): The timestamp when the record was created.
@@ -429,6 +431,8 @@ class SlackSpace(Base):
     bot_user_id: Mapped[Optional[str]]
     bot_scopes: Mapped[Optional[str]]
     bot_token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    bot_refresh_blocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    bot_refresh_error: Mapped[Optional[str]] = mapped_column(VARCHAR)
     bot_refresh_token_encrypted: Mapped[Optional[str]] = mapped_column(TEXT)
     settings: Mapped[Optional[Dict[str, Any]]]
     created: Mapped[dt_create]

@@ -765,6 +765,7 @@ const TOUCHED_TABLES = new Set([
   "public.users",
   "public.user_strava_credentials",
   "public.slack_users",
+  // Renewal rejection codes and timestamps belong to the installation, not the destination workspace.
   "public.slack_spaces",
   "public.orgs_x_slack_spaces",
   "slackbot.f3versary_delivery_runs",

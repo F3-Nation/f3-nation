@@ -670,6 +670,8 @@ public.roles_x_users_x_org.org_id:integer
 public.roles_x_users_x_org.role_id:integer
 public.roles_x_users_x_org.user_id:integer
 public.slack_spaces.bot_id:character varying
+public.slack_spaces.bot_refresh_blocked_at:timestamp with time zone
+public.slack_spaces.bot_refresh_error:character varying
 public.slack_spaces.bot_refresh_token_encrypted:text
 public.slack_spaces.bot_scopes:character varying
 public.slack_spaces.bot_token:character varying

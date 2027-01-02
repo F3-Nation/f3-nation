@@ -47,7 +47,10 @@ class SlackSpaceInstallationStore(InstallationStore):
         # exception escapes its OAuth callback as a bare 500.
         try:
             saved = save_bot_locked(
-                installation.to_bot(), team_id=installation.team_id, workspace_name=installation.team_name
+                installation.to_bot(),
+                team_id=installation.team_id,
+                workspace_name=installation.team_name,
+                oauth_install=True,
             )
         except TokenSaveError:
             # `save_bot_locked` already logged `slack.token.refresh_failed`.
@@ -56,7 +59,6 @@ class SlackSpaceInstallationStore(InstallationStore):
             log_refresh_failure(installation.team_id, e, path="install")
             raise BoltError("The installation was not saved") from None
         if not saved:
-            # The save guard refused a token that expires before the stored rotating one, or never expires.
             _log_refused("slack.token.install_refused", installation.team_id)
             raise BoltError("The installation was not saved")
 
@@ -76,9 +78,8 @@ class SlackSpaceInstallationStore(InstallationStore):
         try:
             bot = refresh_if_needed(team_id, minutes_before_expiration=STORE_WINDOW_MINUTES, path="authorize")
         except (TokenDecryptError, TokenSaveError, SlackClientError, OSError):
-            # Failures are logged by refresh.py. The stored token may still be valid, so a refresh
-            # problem or an unreachable Slack API doesn't fail the request; Slack rejects the token
-            # if it is not.
+            # A transient failure can leave a usable token. load_bot returns None
+            # if the rejection committed a block instead.
             bot = load_bot(team_id)
         except Exception as e:
             # Bolt logs an authorize exception only at INFO, so record it at ERROR before it propagates.
