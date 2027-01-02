@@ -205,8 +205,10 @@ limited() {
 cli_call() {
   cd "$work" || exit 1
   if [ "$agent" = claude ]; then
-    # Only the reaction read is allowed, and no built-in tool.
-    exec claude -p "$prompt" --model haiku --tools "" \
+    # Only the reaction read is allowed, and no built-in tool. Headless, Claude
+    # starts before its connectors have loaded unless told to wait for them, and
+    # would answer NO_SLACK.
+    MCP_CONNECTION_NONBLOCKING=false exec claude -p "$prompt" --model haiku --tools "" \
       --allowedTools "mcp__claude_ai_Slack__slack_get_reactions,mcp__plugin_slack_slack__slack_get_reactions" \
       --permission-mode dontAsk --setting-sources "" --no-session-persistence \
       </dev/null >"$work/answer" 2>"$work/err"

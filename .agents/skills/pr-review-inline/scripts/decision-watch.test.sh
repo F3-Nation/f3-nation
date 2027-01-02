@@ -28,6 +28,7 @@ cat >"$tmp_dir/bin/claude" <<'CLI'
 #!/usr/bin/env bash
 printf '%s\n' "$*" | tr '\n' ' ' >>"$FX/args"
 pwd >"$FX/pwd"
+echo "${MCP_CONNECTION_NONBLOCKING:-unset}" >"$FX/mcp"
 n=$(($(cat "$FX/count" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$FX/count"
 while [ ! -f "$FX/answer.$n" ] && [ "$n" -gt 1 ]; do n=$((n - 1)); done
@@ -79,6 +80,7 @@ answer 1 "$yes"
 check "a check mark approves, read through claude" approved "$(run)"
 check "claude gets no built-in tool and only the reaction read" 1 \
   "$(grep -c -- '--tools  --allowedTools mcp__claude_ai_Slack__slack_get_reactions,mcp__plugin_slack_slack__slack_get_reactions --permission-mode dontAsk --setting-sources  --no-session-persistence' "$FX/args")"
+check "claude waits for its Slack connection to load" false "$(cat "$FX/mcp")"
 check "the prompt asks for a failed read to be named" 1 "$(grep -c 'READ_FAILED if you have one' "$FX/args")"
 check "the message comes from the permalink" 1 "$(grep -c 'message_ts 1700000000.000100' "$FX/args")"
 check "the headless run starts outside the checkout" 1 "$(grep -c decision-watch "$FX/pwd")"
