@@ -1340,7 +1340,9 @@ def test_management_refreshes_reassigned_workspace_before_reopening(bot, monkeyp
     achievements.DbManager.find_first_record.side_effect = [None, space, space]
     client = MagicMock()
     assert achievements._management_settings(bot.request(REGION_ID), client, region) is None
-    assert "/f3-nation-settings" in bot.send_error.call_args.args[2]
+    assert (
+        bot.send_error.call_args.args[2] == "Workspace settings changed. Close this and run /f3-nation-settings again."
+    )
     refreshed = helper_functions.REGION_RECORDS["T_REGION"]
     assert refreshed.org_id == 99
     assert achievements._management_settings(bot.request(99), client, refreshed).org_id == 99
