@@ -123,7 +123,9 @@ def test_blank_or_malformed_contact_fields_are_cleared(form, website, email):
     assert (saved["website"], saved["email"], saved["twitter"]) == (None, None, None)
 
 
-@pytest.mark.parametrize("filters", [None, "https://example.test/?year=2026"])
+@pytest.mark.parametrize(
+    "filters", [None, "https://example.test/?year=2026", "https://pax-vault.f3nation.com/stats/region/7"]
+)
 def test_blank_or_malformed_filters_leave_the_stored_ones_alone(form, filters):
     form.submit({actions.REGION_DEFAULT_PV_FILTERS: filters})
     assert "meta" not in form.saved()

@@ -13,9 +13,10 @@ checks apply and history names the person who made the change.
 
 - Apps affected: slackbot, api
 - Key code: the form and submit handler in
-  [`region.py`](../../apps/slackbot/features/region.py), and the
-  `PATCH /v1/org/region/{id}` endpoint in
-  [`region-details.ts`](../../packages/api/src/lib/region-details.ts)
+  [`region.py`](../../apps/slackbot/features/region.py), the
+  `PATCH /v1/org/region/{id}` endpoint (`saveRegionDetails`) in
+  [`org.ts`](../../packages/api/src/router/org.ts), and its input rules and
+  transaction in [`region-details.ts`](../../packages/api/src/lib/region-details.ts)
 - How an app acts for a person:
   [ADR 0006](../adr/0006-first-party-app-acts-for-a-user.md). Why giving a role
   needs a person: [ADR 0008](../adr/0008-positions-grant-permissions.md)
@@ -45,8 +46,9 @@ checks apply and history names the person who made the change.
   address is one the bot's own check refuses; an address that passes it but that
   the API refuses fails the save, and the user is told which field to fix.
 - **AC-6** — Social links are stored as typed, with surrounding spaces removed.
-- **AC-7** — A valid PAX Vault link replaces the stored filters. A blank or
-  malformed one leaves them alone. The region's other metadata never changes.
+- **AC-7** — A PAX Vault region link that includes filters replaces the stored
+  ones. A blank or malformed link, or one with no filters, leaves them alone, so
+  the form can't clear them. The region's other metadata never changes.
 - **AC-8** — If the logo can't be uploaded, the rest is saved and the user is
   told the logo failed.
 - **AC-9** — A member whose F3 account isn't active can't be made an admin, and
