@@ -90,6 +90,12 @@ def test_handlers_patch_only_their_owned_settings(monkeypatch, handler):
                 achievements.ACHIEVEMENT_CONFIG_SEND_OPTION: _radio("post_summary"),
             }
         )
+        record.org_id = 17
+        body["user"] = {"id": "U1"}
+        monkeypatch.setattr(achievements, "_management_settings", MagicMock(return_value=record))
+        transaction = MagicMock()
+        monkeypatch.setattr(achievements, "session_scope", transaction)
+        writes = transaction.return_value.__enter__.return_value.query.return_value.filter.return_value.update
         achievements.handle_config_form(body, MagicMock(), MagicMock(), {}, record)
         expected = {
             "send_achievements": 1,
@@ -104,7 +110,8 @@ def test_handlers_patch_only_their_owned_settings(monkeypatch, handler):
         db_admin.handle_make_org({"team": {"id": "T1"}, "user": {"id": "U1"}}, MagicMock(), MagicMock(), {}, record)
         expected = {"org_id": 7}
     writes.assert_called_once()
-    patch = writes.call_args.kwargs["fields"][SlackSpace.settings]
+    fields = writes.call_args.args[0] if handler == "achievements" else writes.call_args.kwargs["fields"]
+    patch = fields[SlackSpace.settings]
     assert patch.right.clause.value == expected
 
 

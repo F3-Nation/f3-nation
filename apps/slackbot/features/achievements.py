@@ -58,9 +58,10 @@ from infrastructure.api_client.exceptions import F3ApiError
 from utilities.builders import add_loading_form, send_error_response
 from utilities.constants import ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS
 from utilities.database.orm import SlackSettings
-from utilities.database.settings import settings_patch
+from utilities.database.settings import settings_patch, workspace_admin_scope
 from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
+    _parse_view_private_metadata,
     escape_mrkdwn,
     get_user,
     inactive_user_names,
@@ -143,11 +144,6 @@ class AchievementService:
                 Achievement.specific_org_id == org_id,
             ],
         )
-
-    @staticmethod
-    def get_achievement(achievement_id: int) -> Achievement:
-        """Get a single achievement by ID."""
-        return DbManager.get(Achievement, achievement_id)
 
     @staticmethod
     def create_achievement(
@@ -366,7 +362,7 @@ def _numeric_f_indicators(clause: Any) -> Any:
     }
 
 
-def _require_region_achievement(achievement_id: int, org_id: Optional[int]) -> None:
+def _require_region_achievement(achievement_id: int, org_id: Optional[int]) -> Achievement:
     """The bot calls the API with nation-wide rights, so it refuses an achievement that isn't an active one of
     this region's, and any achievement when the workspace has no region."""
     if not org_id:
@@ -374,6 +370,7 @@ def _require_region_achievement(achievement_id: int, org_id: Optional[int]) -> N
     achievement = _find_achievement(achievement_id)
     if achievement is None or not achievement.is_active or achievement.specific_org_id != org_id:
         raise AchievementRefused(NOT_REGION_ACHIEVEMENT)
+    return achievement
 
 
 def _find_achievement(achievement_id: int) -> Optional[Achievement]:
@@ -919,59 +916,74 @@ class AchievementViews:
 # =============================================================================
 # Handler Functions
 # =============================================================================
+MANAGEMENT_DENIED = "Check your region admin access and reopen Achievement Settings."
+
+
+def _management_settings(body: dict, client: WebClient, region: SlackSettings) -> SlackSettings | None:
+    # The cached and stored region can both change while a modal for the previous region is open.
+    org_id = _parse_view_private_metadata(body).get("org_id")
+    actor = safe_get(body, "user", "id")
+    team_id = safe_get(body, "team", "id") or safe_get(body, "team_id")
+    if not actor:
+        return None
+    if (
+        team_id
+        and team_id == region.team_id
+        and type(org_id) is int
+        and org_id == region.org_id
+        and org_id in ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS
+    ):
+        space = DbManager.find_first_record(
+            SlackSpace, filters=[SlackSpace.team_id == team_id, workspace_admin_scope(actor, team_id, org_id)]
+        )
+        stored = parse_stored_settings(space, team_id)
+        if stored is not None and stored.org_id == org_id:
+            return stored
+    send_error_response(body, client, UNLINKED_WORKSPACE if not region.org_id else MANAGEMENT_DENIED)
+    return None
+
+
 def build_config_form(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     """Build and display the achievement configuration modal."""
-    trigger_id = safe_get(body, "trigger_id")
-
-    if region_record.org_id not in ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS:
-        form = SdkBlockView(
-            blocks=[
-                SectionBlock(
-                    text=MarkdownTextObject(
-                        text=":construction: This feature is currently in alpha testing, coming soon to all regions! :construction:"  # noqa E501
-                    ),
-                ),
-            ]
-        )
-        submit = "None"
-    else:
-        service = AchievementService()
-        views = AchievementViews()
-
-        achievements = service.get_all_achievements(region_record.org_id)
-        form = views.build_config_modal(region_record, achievements)
-        submit = "Submit"
+    settings = _management_settings(body, client, region_record)
+    if settings is None:
+        return
+    achievements = AchievementService.get_all_achievements(settings.org_id)
+    form = AchievementViews.build_config_modal(settings, achievements)
 
     form.post_modal(
         client=client,
-        trigger_id=trigger_id,
+        trigger_id=safe_get(body, "trigger_id"),
+        parent_metadata={"org_id": settings.org_id},
         title_text="Achievement Settings",
         callback_id=ACHIEVEMENT_CONFIG_CALLBACK_ID,
         new_or_add="add",
-        submit_button_text=submit,
+        submit_button_text="Submit",
     )
 
 
 def handle_config_form(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     """Handle the achievement configuration form submission."""
-    form = AchievementViews.build_config_modal(region_record, [])
-    form_data = form.get_selected_values(body)
-
-    # Update settings
-    region_record.send_achievements = 1 if form_data.get(ACHIEVEMENT_CONFIG_ENABLE) == "enabled" else 0
-    region_record.achievement_channel = form_data.get(ACHIEVEMENT_CONFIG_CHANNEL)
-    region_record.achievement_send_option = form_data.get(ACHIEVEMENT_CONFIG_SEND_OPTION) or "post_summary"
-
-    # Save to database
-    DbManager.update_records(
-        cls=SlackSpace,
-        filters=[SlackSpace.team_id == region_record.team_id],
-        fields={
-            SlackSpace.settings: settings_patch(
-                region_record, ["achievement_channel", "achievement_send_option", "send_achievements"]
+    settings = _management_settings(body, client, region_record)
+    if settings is None:
+        return
+    form_data = SdkBlockView(blocks=[]).get_selected_values(body)
+    settings.send_achievements = 1 if form_data.get(ACHIEVEMENT_CONFIG_ENABLE) == "enabled" else 0
+    settings.achievement_channel = form_data.get(ACHIEVEMENT_CONFIG_CHANNEL)
+    settings.achievement_send_option = form_data.get(ACHIEVEMENT_CONFIG_SEND_OPTION) or "post_summary"
+    patch = settings_patch(settings, ["achievement_channel", "achievement_send_option", "send_achievements"])
+    with session_scope() as session:
+        saved = (
+            session.query(SlackSpace)
+            .filter(
+                SlackSpace.team_id == settings.team_id,
+                workspace_admin_scope(body["user"]["id"], settings.team_id, settings.org_id),
             )
-        },
-    )
+            .update({SlackSpace.settings: patch}, synchronize_session=False)
+        )
+    if not saved:
+        send_error_response(body, client, MANAGEMENT_DENIED)
+        return
     update_local_region_records()
 
 
@@ -979,6 +991,8 @@ def build_new_achievement_form(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
     """Build and display the new achievement modal."""
+    if _management_settings(body, client, region_record) is None:
+        return
     update_view_id = add_loading_form(body, client, new_or_add="add")
 
     service = AchievementService()
@@ -994,6 +1008,7 @@ def build_new_achievement_form(
         view_id=update_view_id,
         title_text="New Achievement",
         callback_id=ACHIEVEMENT_NEW_CALLBACK_ID,
+        parent_metadata={"org_id": region_record.org_id},
     )
 
 
@@ -1006,12 +1021,16 @@ def build_edit_achievement_form(
     achievement_id: int,
 ):
     """Build and display the edit achievement modal."""
+    try:
+        achievement = _require_region_achievement(achievement_id, region_record.org_id)
+    except AchievementRefused as error:
+        send_error_response(body, client, str(error))
+        return
     update_view_id = add_loading_form(body, client, new_or_add="add")
 
     service = AchievementService()
     views = AchievementViews()
 
-    achievement = service.get_achievement(achievement_id)
     event_types = service.get_event_types(region_record.org_id)
     event_tags = service.get_event_tags(region_record.org_id)
 
@@ -1024,7 +1043,7 @@ def build_edit_achievement_form(
         view_id=update_view_id,
         title_text="Edit Achievement",
         callback_id=ACHIEVEMENT_NEW_CALLBACK_ID,
-        parent_metadata={"edit_achievement_id": achievement_id},
+        parent_metadata={"org_id": region_record.org_id, "edit_achievement_id": achievement_id},
     )
 
 
@@ -1032,6 +1051,8 @@ def handle_new_achievement_form(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
     """Handle the new/edit achievement form submission."""
+    if _management_settings(body, client, region_record) is None:
+        return
     service = AchievementService()
 
     # Create a dummy form to parse values
@@ -1091,7 +1112,7 @@ def handle_new_achievement_form(
     auto = auto_manual == "auto"
 
     # Check if editing
-    metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
+    metadata = _parse_view_private_metadata(body)
     edit_achievement_id = safe_convert(metadata.get("edit_achievement_id"), int)
 
     # An edit keeps the stored clauses the form has no controls for, so saving it doesn't drop them.
@@ -1152,6 +1173,8 @@ def build_manage_achievements_form(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
     """Build and display the manage achievements modal."""
+    if _management_settings(body, client, region_record) is None:
+        return
     service = AchievementService()
     views = AchievementViews()
 
@@ -1163,6 +1186,7 @@ def build_manage_achievements_form(
         trigger_id=safe_get(body, "trigger_id"),
         title_text="Manage Achievements",
         callback_id=ACHIEVEMENT_MANAGE_CALLBACK_ID,
+        parent_metadata={"org_id": region_record.org_id},
         submit_button_text="None",
         new_or_add="add",
     )
@@ -1170,6 +1194,8 @@ def build_manage_achievements_form(
 
 def handle_manage_overflow(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     """Handle overflow menu selection in manage achievements modal."""
+    if _management_settings(body, client, region_record) is None:
+        return
     selected_value = safe_get(body, "actions", 0, "selected_option", "value")
 
     if not selected_value:

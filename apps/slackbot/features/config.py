@@ -4,19 +4,11 @@ from logging import Logger
 
 from cryptography.fernet import Fernet
 from f3_data_models.models import (
-    Org,
-    Org_Type,
-    Org_x_SlackSpace,
-    Role,
-    Role_x_User_x_Org,
     SlackSpace,
-    SlackUser,
-    User,
-    User_Status,
 )
 from f3_data_models.utils import DbManager, session_scope
 from slack_sdk.web import WebClient
-from sqlalchemy import and_, case, cast, false, select
+from sqlalchemy import case, cast
 from sqlalchemy.dialects.postgresql import JSONB
 
 from features import db_admin
@@ -24,7 +16,7 @@ from utilities import constants
 from utilities.builders import send_error_response, update_submission_wait_view
 from utilities.constants import ALL_USERS_ARE_ADMINS
 from utilities.database.orm import SlackSettings
-from utilities.database.settings import settings_patch
+from utilities.database.settings import settings_patch, workspace_admin_scope
 from utilities.database.special_queries import get_admin_users, make_user_admin
 from utilities.helper_functions import (
     _parse_view_private_metadata,
@@ -85,6 +77,7 @@ def build_config_form(body: dict, client: WebClient, logger: Logger, context: di
             view_id=update_view_id,
             callback_id=actions.CONFIG_CALLBACK_ID,
             title_text="F3 Nation Settings",
+            parent_metadata={"org_id": region_record.org_id},
             submit_button_text="None",
         )
 
@@ -131,31 +124,8 @@ def _backblast_weather_choice(region_record: SlackSettings) -> str:
 
 
 def _reminder_admin_scope(body: dict, team_id: str, org_id: int | None):
-    """Check the form's region against the live workspace binding and role in the read or update itself."""
     actor = safe_get(body, "user", "id") or safe_get(body, "user_id")
-    if not actor or type(org_id) is not int or org_id <= 0:
-        return false()
-    admin = (
-        select(1)
-        .select_from(Org_x_SlackSpace)
-        .join(Org, Org.id == Org_x_SlackSpace.org_id)
-        .join(Role_x_User_x_Org, Role_x_User_x_Org.org_id == Org.id)
-        .join(Role, Role.id == Role_x_User_x_Org.role_id)
-        .join(User, User.id == Role_x_User_x_Org.user_id)
-        .join(SlackUser, SlackUser.user_id == User.id)
-        .where(
-            Org_x_SlackSpace.slack_space_id == SlackSpace.id,
-            Org.id == org_id,
-            Org.org_type == Org_Type.region,
-            Org.is_active,
-            Role.name == "admin",
-            User.status == User_Status.active,
-            SlackUser.slack_team_id == team_id,
-            SlackUser.slack_id == actor,
-        )
-        .exists()
-    )
-    return and_(SlackSpace.settings.contains({"team_id": team_id, "org_id": org_id}), admin)
+    return workspace_admin_scope(actor, team_id, org_id)
 
 
 _POSTING_FIELDS = {

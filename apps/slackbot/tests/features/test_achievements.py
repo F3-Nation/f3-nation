@@ -76,17 +76,35 @@ def bot(monkeypatch):
     monkeypatch.setattr(achievements, "_find_achievement", stored.get)
     monkeypatch.setattr(achievements, "send_error_response", send_error)
 
+    monkeypatch.setattr(achievements, "ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS", [REGION_ID])
+    space = SimpleNamespace(settings={"org_id": REGION_ID, "team_id": "T_REGION"})
+    monkeypatch.setattr(achievements.DbManager, "find_first_record", MagicMock(return_value=space))
+
+    def request(org_id, edit_id=None):
+        metadata = {"org_id": org_id}
+        if edit_id:
+            metadata["edit_achievement_id"] = edit_id
+        return {
+            "user": {"id": "U_ADMIN"},
+            "team": {"id": "T_REGION"},
+            "view": {"private_metadata": json.dumps(metadata)},
+        }
+
     def submit(values: dict, edit_id=None, org_id=REGION_ID):
-        metadata = json.dumps({"edit_achievement_id": edit_id}) if edit_id else "{}"
-        body = {"view": {"state": {"values": values}, "private_metadata": metadata}}
-        achievements.handle_new_achievement_form(body, MagicMock(), logger, {}, SimpleNamespace(org_id=org_id))
+        body = request(org_id, edit_id)
+        body["view"]["state"] = {"values": values}
+        region = SimpleNamespace(org_id=org_id, team_id="T_REGION")
+        achievements.handle_new_achievement_form(body, MagicMock(), logger, {}, region)
         return body
 
     def overflow(value: str, org_id=REGION_ID):
-        body = {"actions": [{"selected_option": {"value": value}}]}
-        achievements.handle_manage_overflow(body, MagicMock(), logger, {}, SimpleNamespace(org_id=org_id))
+        body = request(org_id)
+        body["actions"] = [{"selected_option": {"value": value}}]
+        region = SimpleNamespace(org_id=org_id, team_id="T_REGION")
+        achievements.handle_manage_overflow(body, MagicMock(), logger, {}, region)
 
     return SimpleNamespace(
+        request=request,
         save=save,
         deactivate=deactivate,
         send_error=send_error,
@@ -1268,3 +1286,37 @@ def test_tag_achievement_form_lists_an_achievement_without_a_description(manual_
     assert [(option["text"]["text"], option["value"]) for option in options] == [("Badge", "5"), ("Plain", "6")]
     assert options[0]["description"]["text"] == "Monthly award"
     assert "description" not in options[1]
+
+
+def test_management_views_keep_region_and_refuse_foreign_edit(bot, monkeypatch):
+    region = SimpleNamespace(org_id=REGION_ID, team_id="T_REGION")
+    client = MagicMock()
+    body = bot.request(REGION_ID)
+    monkeypatch.setattr(achievements, "add_loading_form", MagicMock(return_value="V1"))
+    for method in ("get_region_achievements", "get_event_types", "get_event_tags"):
+        monkeypatch.setattr(achievements.AchievementService, method, MagicMock(return_value=[]))
+    achievements.build_new_achievement_form(body, client, bot.logger, {}, region)
+    assert json.loads(client.views_update.call_args.kwargs["view"]["private_metadata"]) == {"org_id": REGION_ID}
+    achievements.build_manage_achievements_form(body, client, bot.logger, {}, region)
+    body["view"] = client.views_push.call_args.kwargs["view"]
+    assert json.loads(body["view"]["private_metadata"]) == {"org_id": REGION_ID}
+    body["actions"] = [{"selected_option": {"value": "edit_6"}}]
+    client.reset_mock()
+    achievements.handle_manage_overflow(body, client, bot.logger, {}, region)
+    client.views_update.assert_not_called()
+    assert bot.send_error.call_args.args[2] == achievements.NOT_REGION_ACHIEVEMENT
+    body["actions"] = [{"selected_option": {"value": "edit_5"}}]
+    bot.stored[5].__dict__.update(
+        name="Badge",
+        auto_award=False,
+        auto_threshold_type=None,
+        description=None,
+        image_url=None,
+        auto_cadence=None,
+        auto_threshold=None,
+    )
+    achievements.handle_manage_overflow(body, client, bot.logger, {}, region)
+    assert json.loads(client.views_update.call_args.kwargs["view"]["private_metadata"]) == {
+        "org_id": REGION_ID,
+        "edit_achievement_id": 5,
+    }

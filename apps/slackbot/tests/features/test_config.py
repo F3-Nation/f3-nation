@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 from contextlib import nullcontext
@@ -66,6 +67,7 @@ def test_settings_menu(monkeypatch, org_id, user_id, override, no_admins, expect
         ]
         assert len(headings) == int(expect_achievements)
         if expect_achievements:
+            assert json.loads(view["private_metadata"]) == {"org_id": org_id}
             section = view["blocks"][headings[0] + 1]
             assert section["type"] == "actions"
             assert section["elements"][0]["action_id"] == actions.CONFIG_ACHIEVEMENTS

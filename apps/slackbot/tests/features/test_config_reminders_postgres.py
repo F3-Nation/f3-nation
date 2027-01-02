@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from unittest.mock import Mock
 
@@ -16,7 +17,7 @@ from f3_data_models.models import (
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from features import config
+from features import achievements, config
 from tests import postgres_fixture
 from tests.attendance_type_db import AO_ID, PAX_USER, Q_USER, REGION_ID, SLACK_IDS, TEAM_ID, create_schema, seed_event
 from utilities.database.orm import SlackSettings
@@ -262,3 +263,97 @@ def test_enabling_posts_keeps_concurrent_hours(workspace, times, automatic, sche
     saved = stored(workspace)
     assert saved["automated_preblast_option"] == "q_only"
     assert (saved["automated_preblast_hour_cst"], saved["scheduled_preblast_hour_cst"]) == expected
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "none",
+        "revoked",
+        "inactive",
+        "unlinked",
+        "reassigned",
+        "old_view",
+        "excluded",
+        "wrong_team",
+        "lost_identity",
+        "before_write",
+    ],
+)
+def test_achievement_management_rechecks_access(workspace, monkeypatch, change):
+    monkeypatch.setattr(achievements, "ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS", [REGION_ID, 99])
+    monkeypatch.setattr(achievements, "update_local_region_records", Mock())
+    monkeypatch.setattr(achievements.AchievementService, "get_all_achievements", Mock(return_value=[]))
+    region = SlackSettings(team_id=TEAM_ID, org_id=REGION_ID)
+    client = Mock()
+    body = {
+        "user": {"id": SLACK_IDS[Q_USER]},
+        "team": {"id": TEAM_ID},
+        "trigger_id": "TR1",
+        "view": {"private_metadata": json.dumps({"org_id": REGION_ID})},
+    }
+    achievements.build_config_form(body, client, Mock(), {}, region)
+    view = client.views_push.call_args.kwargs["view"]
+    with workspace.begin() as conn:
+        if change == "revoked":
+            conn.execute(delete(Role_x_User_x_Org))
+        elif change == "inactive":
+            conn.execute(update(User).where(User.id == Q_USER).values(status=User_Status.inactive))
+        elif change == "unlinked":
+            conn.execute(delete(Org_x_SlackSpace))
+        elif change == "reassigned":
+            conn.execute(update(SlackSpace).values(settings={"team_id": TEAM_ID, "org_id": 99}))
+        elif change == "old_view":
+            view["private_metadata"] = json.dumps({"org_id": 99})
+        elif change == "wrong_team":
+            body["team"]["id"] = "T_OTHER"
+        elif change == "lost_identity":
+            conn.execute(delete(SlackUser).where(SlackUser.user_id == Q_USER))
+        elif change == "before_write":
+            patch = achievements.settings_patch
+
+            def revoke_then_patch(*args):
+                with workspace.begin() as connection:
+                    connection.execute(delete(Role_x_User_x_Org))
+                return patch(*args)
+
+            monkeypatch.setattr(achievements, "settings_patch", revoke_then_patch)
+        elif change == "excluded":
+            monkeypatch.setattr(achievements, "ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS", [])
+
+    before = stored(workspace)
+    key = achievements.ACHIEVEMENT_CONFIG_ENABLE
+    view["state"] = {"values": {key: {key: {"type": "radio_buttons", "selected_option": {"value": "enabled"}}}}}
+    body["view"] = view
+    achievements.handle_config_form(body, client, Mock(), {}, region)
+    if change == "none":
+        assert stored(workspace)["send_achievements"] == 1
+        client.chat_postMessage.assert_not_called()
+        return
+
+    assert stored(workspace) == before
+    assert client.chat_postMessage.call_args.kwargs["channel"] == SLACK_IDS[Q_USER]
+    client.reset_mock()
+    save = Mock()
+    remove = Mock()
+    monkeypatch.setattr(achievements, "save_achievement", save)
+    monkeypatch.setattr(achievements, "deactivate_achievement", remove)
+    monkeypatch.setattr(
+        achievements, "_find_achievement", Mock(return_value=Mock(is_active=True, specific_org_id=REGION_ID))
+    )
+    name = achievements.ACHIEVEMENT_NEW_NAME
+    view["state"] = {"values": {name: {name: {"type": "plain_text_input", "value": "Badge"}}}}
+    achievements.build_config_form(body, client, Mock(), {}, region)
+    achievements.build_new_achievement_form(body, client, Mock(), {}, region)
+    achievements.build_manage_achievements_form(body, client, Mock(), {}, region)
+    achievements.handle_new_achievement_form(body, client, Mock(), {}, region)
+    for value in ("delete_5", "edit_5"):
+        body["actions"] = [{"selected_option": {"value": value}}]
+        achievements.handle_manage_overflow(body, client, Mock(), {}, region)
+    view["private_metadata"] = json.dumps({**json.loads(view["private_metadata"]), "edit_achievement_id": 5})
+    achievements.handle_new_achievement_form(body, client, Mock(), {}, region)
+    save.assert_not_called()
+    remove.assert_not_called()
+    client.views_push.assert_not_called()
+    client.views_update.assert_not_called()
+    assert client.chat_postMessage.call_count == 7
