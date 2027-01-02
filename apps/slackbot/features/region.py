@@ -1,6 +1,8 @@
 import copy
 import re
+from collections.abc import Callable
 from logging import Logger
+from urllib.parse import urlsplit
 
 import requests
 from f3_data_models.models import Org, SlackUser
@@ -34,6 +36,168 @@ REGION_FIELD_LABELS = {
     "meta": "Default PAX Vault Filters",
     "admins": "Region Admins",
 }
+
+
+def _valid_facebook_url(host: str, path: str) -> bool:
+    is_facebook = host in {"facebook.com", "www.facebook.com", "m.facebook.com"}
+    return is_facebook and not path.startswith(("/share", "/sharer"))
+
+
+def _valid_instagram_url(host: str, path: str) -> bool:
+    is_instagram = host in {"instagram.com", "www.instagram.com"}
+    return is_instagram and not path.startswith(("/reel", "/p/", "/explore", "/stories"))
+
+
+def _valid_twitter_url(host: str, path: str) -> bool:
+    is_twitter = host in {"twitter.com", "www.twitter.com", "x.com", "www.x.com"}
+    return is_twitter and not path.startswith("/intent") and "/status/" not in path
+
+
+LEGACY_HANDLE = re.compile(r"@[A-Za-z0-9_](?:[A-Za-z0-9_.]{0,28}[A-Za-z0-9_])?")
+
+SOCIAL_URL_FIELDS = (
+    (
+        actions.REGION_TWITTER,
+        "twitter",
+        "Region Twitter",
+        _valid_twitter_url,
+        "Please enter a valid X/Twitter URL (e.g. https://x.com/f3nation)",
+        "https://x.com/",
+    ),
+    (
+        actions.REGION_FACEBOOK,
+        "facebook",
+        "Region Facebook",
+        _valid_facebook_url,
+        "Please enter a valid Facebook URL (e.g. https://www.facebook.com/f3nation)",
+        "https://www.facebook.com/",
+    ),
+    (
+        actions.REGION_INSTAGRAM,
+        "instagram",
+        "Region Instagram",
+        _valid_instagram_url,
+        "Please enter a valid Instagram URL (e.g. https://www.instagram.com/f3nation)",
+        "https://www.instagram.com/",
+    ),
+)
+
+
+def _resolved_path(path: str) -> str:
+    """Resolve dot segments the way the Admin portal's URL parser does before checking the path."""
+    if not path:
+        return ""
+    absolute = path.startswith("/")
+    segments = path.split("/")[1:] if absolute else path.split("/")
+    resolved: list[str] = []
+    for index, segment in enumerate(segments):
+        lower = segment.lower()
+        if lower in {".", "%2e"}:
+            if index == len(segments) - 1:
+                resolved.append("")
+        elif lower in {"..", ".%2e", "%2e.", "%2e%2e"}:
+            if resolved:
+                resolved.pop()
+            if index == len(segments) - 1:
+                resolved.append("")
+        else:
+            resolved.append(segment)
+    joined = "/".join(resolved)
+    return f"/{joined}" if absolute else joined
+
+
+def _clean_social_url(value: str | None, is_valid: Callable[[str, str], bool]) -> tuple[str | None, bool]:
+    """Trim a social link and check it against the same rules as the Admin portal's URL schemas."""
+    trimmed = value.strip() if isinstance(value, str) else ""
+    if not trimmed:
+        return None, True
+    if not trimmed.startswith(("http://", "https://")):
+        return trimmed, False
+    # The URL standard ignores ASCII tabs and newlines and treats backslashes as slashes in http(s) URLs.
+    parse_value = trimmed.replace("\\", "/").replace("\t", "").replace("\r", "").replace("\n", "")
+    try:
+        parsed = urlsplit(parse_value)
+        _ = parsed.port
+    except ValueError:
+        return trimmed, False
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return trimmed, False
+    path = _resolved_path(parsed.path).rstrip("/")
+    return trimmed, is_valid(host, path)
+
+
+def _legacy_handle_url(value: str, url_prefix: str) -> str | None:
+    """Turn a recognizable stored legacy @handle into the matching profile URL."""
+    if not LEGACY_HANDLE.fullmatch(value):
+        return None
+    return f"{url_prefix}{value[1:]}"
+
+
+def _stored_social_values(region_record: SlackSettings | None) -> dict[str, str | None]:
+    org_id = safe_get(region_record, "org_id")
+    if not org_id:
+        return {}
+    org_record: Org | None = DbManager.get(Org, org_id)
+    if not org_record:
+        return {}
+    return {field: getattr(org_record, field, None) for _, field, *_ in SOCIAL_URL_FIELDS}
+
+
+def _resolve_social_value(
+    value: str | None,
+    stored: str | None,
+    is_valid: Callable[[str, str], bool],
+    handle_prefix: str,
+    error: str,
+) -> tuple[str | None, str | None]:
+    cleaned, valid = _clean_social_url(value, is_valid)
+    if valid:
+        return cleaned, None
+    trimmed = value.strip() if isinstance(value, str) else ""
+    if isinstance(stored, str) and trimmed and trimmed == stored.strip():
+        normalized = _legacy_handle_url(trimmed, handle_prefix)
+        if normalized:
+            normalized_url, normalized_valid = _clean_social_url(normalized, is_valid)
+            if normalized_valid:
+                return normalized_url, None
+        # An unchanged stored value that isn't a URL mustn't block unrelated edits.
+        return stored, None
+    return None, error
+
+
+def _resolve_social_fields(
+    form_data: dict, region_record: SlackSettings | None
+) -> tuple[dict[str, str | None], dict[str, str]]:
+    values: dict[str, str | None] = {}
+    errors: dict[str, str] = {}
+    stored_values: dict[str, str | None] | None = None
+    for action, field, label, is_valid, guidance, handle_prefix in SOCIAL_URL_FIELDS:
+        submitted = safe_get(form_data, action)
+        cleaned, valid = _clean_social_url(submitted, is_valid)
+        if valid:
+            values[field] = cleaned
+            continue
+        if stored_values is None:
+            stored_values = _stored_social_values(region_record)
+        resolved, error = _resolve_social_value(
+            submitted,
+            stored_values.get(field),
+            is_valid,
+            handle_prefix,
+            f"{label} isn't valid. {guidance}.",
+        )
+        if error:
+            errors[action] = error
+        else:
+            values[field] = resolved
+    return values, errors
+
+
+def region_social_errors(body: dict, region_record: SlackSettings | None = None) -> dict[str, str]:
+    """Inline errors for invalid social values; unchanged stored legacy values pass."""
+    form_data = REGION_FORM.get_selected_values(body)
+    return _resolve_social_fields(form_data, region_record)[1]
 
 
 def build_region_form(
@@ -134,6 +298,15 @@ def handle_region_edit(body: dict, client: WebClient, logger: Logger, context: d
         )
         return
 
+    social_fields, social_errors = _resolve_social_fields(form_data, region_record)
+    if social_errors:
+        send_error_response(
+            body,
+            client,
+            "Your changes weren't saved: " + " ".join(social_errors.values()) + " Leave a field blank to clear it.",
+        )
+        return
+
     file = safe_get(form_data, actions.REGION_LOGO, 0)
     if file:
         file_list, file_send_list, file_ids, low_rez_file_ids = upload_files_to_storage(
@@ -173,9 +346,9 @@ def handle_region_edit(body: dict, client: WebClient, logger: Logger, context: d
         "description": safe_get(form_data, actions.REGION_DESCRIPTION),
         "website": website,
         "email": email,
-        "twitter": safe_get(form_data, actions.REGION_TWITTER),
-        "facebook": safe_get(form_data, actions.REGION_FACEBOOK),
-        "instagram": safe_get(form_data, actions.REGION_INSTAGRAM),
+        "twitter": social_fields["twitter"],
+        "facebook": social_fields["facebook"],
+        "instagram": social_fields["instagram"],
         "admins": {
             "managedUserIds": sorted(shown_admin_user_ids | admin_user_ids),
             "adminUserIds": sorted(admin_user_ids),
@@ -258,19 +431,19 @@ REGION_FORM = orm.BlockView(
         orm.InputBlock(
             label="Region Twitter",
             action=actions.REGION_TWITTER,
-            element=orm.PlainTextInputElement(placeholder="Enter the Region Twitter"),
+            element=orm.PlainTextInputElement(placeholder="https://x.com/f3nation"),
             optional=True,
         ),
         orm.InputBlock(
             label="Region Facebook",
             action=actions.REGION_FACEBOOK,
-            element=orm.PlainTextInputElement(placeholder="Enter the Region Facebook"),
+            element=orm.PlainTextInputElement(placeholder="https://www.facebook.com/f3nation"),
             optional=True,
         ),
         orm.InputBlock(
             label="Region Instagram",
             action=actions.REGION_INSTAGRAM,
-            element=orm.PlainTextInputElement(placeholder="Enter the Region Instagram"),
+            element=orm.PlainTextInputElement(placeholder="https://www.instagram.com/f3nation"),
             optional=True,
         ),
     ]

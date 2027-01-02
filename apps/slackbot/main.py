@@ -22,6 +22,7 @@ from slack_sdk.web import WebClient
 from features import strava
 from features.calendar.event_instance import EventCreatorNotQError
 from features.calendar.series import PartialSeriesCreateError, SeriesAccessError, SeriesEditError, series_date_errors
+from features.region import region_social_errors
 from infrastructure.api_client.exceptions import (
     F3ApiAuthError,
     F3ApiError,
@@ -41,7 +42,7 @@ from utilities.helper_functions import (
     update_local_region_records,
 )
 from utilities.routing import MAIN_MAPPER
-from utilities.slack.actions import ADD_SERIES_CALLBACK_ID, EVENT_PREBLAST_HC_UN_HC, LOADING_ID
+from utilities.slack.actions import ADD_SERIES_CALLBACK_ID, EVENT_PREBLAST_HC_UN_HC, LOADING_ID, REGION_CALLBACK_ID
 from utilities.slack_tokens.crypto import check_encryption_key
 
 
@@ -167,6 +168,14 @@ if not LOCAL_DEVELOPMENT:
             return Response(f"Invalid path: {request.path}", status=404)
 
 
+def _load_region_record(team_id, body, context, client, logger) -> SlackSettings:
+    try:
+        return get_region_record(team_id, body, context, client, logger)
+    except Exception as exc:
+        logger.warning(f"Error getting region record: {exc}")
+        return SlackSettings(team_id=safe_get(body, "team_id") or safe_get(body, "team", "id"))
+
+
 def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ack, context: dict, req=None):
     request_type, request_id = get_request_type(body)
 
@@ -190,6 +199,7 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
         elif add_loading:
             body[LOADING_ID] = add_loading_form(body=body, client=client)
 
+        region_record: SlackSettings | None = None
         if request_type == "view_submission":
             submission_view_id = safe_get(body, "view", "id")
             if submission_view_id:
@@ -198,6 +208,11 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
             if request_id == ADD_SERIES_CALLBACK_ID and (errors := series_date_errors(body)):
                 ack(response_action="errors", errors=errors)
                 return
+            if request_id == REGION_CALLBACK_ID:
+                region_record = _load_region_record(team_id, body, context, client, logger)
+                if errors := region_social_errors(body, region_record):
+                    ack(response_action="errors", errors=errors)
+                    return
             if has_submission_ack:
                 logger.info("View submission received, sending loading modal...")
                 ack(
@@ -208,11 +223,8 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
                 ack()
 
         try:
-            try:
-                region_record: SlackSettings = get_region_record(team_id, body, context, client, logger)
-            except Exception as exc:
-                logger.warning(f"Error getting region record: {exc}")
-                region_record = SlackSettings(team_id=safe_get(body, "team_id") or safe_get(body, "team", "id"))
+            if region_record is None:
+                region_record = _load_region_record(team_id, body, context, client, logger)
             # time the call
             start_time = time.time()
             resp = run_function(

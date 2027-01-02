@@ -45,7 +45,15 @@ checks apply and history names the person who made the change.
 - **AC-5** — A blank or malformed website or email is cleared. A malformed
   address is one the bot's own check refuses; an address that passes it but that
   the API refuses fails the save, and the user is told which field to fix.
-- **AC-6** — Social links are stored as typed, with surrounding spaces removed.
+- **AC-6** — Twitter/X, Facebook and Instagram links must be full URLs on the
+  matching site and follow the same rules as the Admin portal's URL checks;
+  surrounding spaces are removed. A new or changed handle or other invalid value
+  fails the save, is shown inline on that field with an example, and the form
+  stays open so it can be corrected. A blank field clears it. A stored legacy
+  handle sent back unchanged doesn't block unrelated edits: a recognizable
+  `@handle` is saved as the matching full profile URL, and any other stored
+  value is kept as it is. Replacing or clearing a stored value follows the rules
+  for a new value.
 - **AC-7** — A PAX Vault region link that includes filters replaces the stored
   ones. A blank or malformed link, or one with no filters, leaves them alone, so
   the form can't clear them. The region's other metadata never changes.
@@ -79,7 +87,6 @@ role. Without either, every save fails and nothing is stored.
 
 ## 6. Out of scope / non-goals
 
-- Checking that social links are full URLs.
 - Protecting the old logo when a save is refused. The logo is uploaded first,
   under a file name the saved logo URL may already point to, so it can be
   replaced even though the save stores nothing.
