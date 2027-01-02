@@ -22,8 +22,8 @@ Conventions:
   the findings; every finding lives in its inline comment. The one top-level comment is the
   short "no issues" note a clean review posts (Step 9). The
   [impact review](impact-review.md) comments are separate from the findings.
-- **High-impact PRs wait for a person.** A PR that changes the architecture or a core behavior
-  gets no code review until a codeowner approves it (Step 4).
+- **High-impact PRs wait for a person.** A PR that makes a hard-to-undo decision listed in
+  [`impact-review.md`](impact-review.md) gets no code review until a codeowner approves it (Step 4).
 - **Every comment serves two readers.** A plain-language explanation for a human who may not
   read the code, then a `## For the coding agent` section with a self-contained spec an AI agent
   can execute without any other context ([`comment-format.md`](comment-format.md)).
@@ -346,9 +346,9 @@ this list, because the review can say nothing new about a problem it was told to
 ### Impact review
 
 Now, with the bots' threads closed (Step 1) and before any reviewer runs, apply
-[`impact-review.md`](impact-review.md) to the PR: flag it when in doubt, label it, ask in
-`#codeowners`, or pass a decision made there on to the PR. Starting this skill approves those
-posts.
+[`impact-review.md`](impact-review.md) to the PR: if it meets a criterion there, go by its project's
+question when one covers the decision, and otherwise label it and ask in `#codeowners`; or pass a
+decision made there on to the PR. Starting this skill approves those posts.
 
 **Stop here when the PR is under impact review with no approval.** Never run the reviewers on a PR
 labeled `impact review` unless its newest impact comment approves it. Post no findings and no
@@ -744,9 +744,10 @@ Then give the user the final report in the conversation, in the order and with t
 
 ## Waiting for an impact decision
 
-After stopping at Step 4,
-[wait for the decision](impact-review.md#wait-for-a-decision), and answer on the PR when it comes,
-through any ❌ until it is approved. Once approved, run this skill's review on the PR from Step 1.
+After stopping at Step 4, [wait for the decision](impact-review.md#wait-for-a-decision), and answer
+on the PR when it comes, through any ❌ until it is approved. A PR that waits on its project's
+question [waits as that section says](impact-review.md#one-question-per-project) instead. Once
+approved, run this skill's review on the PR from Step 1.
 A run started by `review-pr` returns instead and leaves the waiting to it. A session that can't
 keep waiting says so, and that running this skill again picks the decision up.
 

@@ -9,10 +9,12 @@ Write these sections in this order:
    inventory, blast radius, mechanical changes.
 2. **Description accuracy** — the block from "Compare the diff against the PR's stated intent": unsupported claims, undocumented changes,
    contradictions.
-3. **Impact review** — whether the PR was flagged, for which criteria, its state (asked, approved,
-   denied or nothing flagged) and the Slack link. When the run stopped for it, say that the code
-   wasn't reviewed, write "not assessed" under Description accuracy without fetching the title or body, and
-   leave out the sections about findings.
+3. **Impact review** — whether the PR was flagged, for which criteria, its state (asked, waiting on
+   its project's question, approved, denied or nothing flagged) and the Slack link. When nothing was
+   flagged, give the closest criterion and why it isn't met, or the project question that already
+   approved it. When the run stopped for it, say that the code wasn't reviewed, write "not assessed"
+   under Description accuracy without fetching the title or body, and leave out the sections about
+   findings.
 4. **Comments posted** — count by severity, with the link to the review (its `html_url`)
    (or, for `--dry-run`, the drafts in full with their `path:line`). For a clean review, the
    link to the "no issues" comment.

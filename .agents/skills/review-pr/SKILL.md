@@ -243,6 +243,8 @@ that isn't a failed or missing review. Don't test the PR either. Run
 answer each decision on the PR as that file says, and wait through any ❌ for as long as it takes:
 after one, that file's second watch tells the run when the author has answered, and the codeowners
 get a new vote.
+When the PR waits on its [project's question](../pr-review-inline/impact-review.md#one-question-per-project),
+wait as that section says instead: a denial there is answered on the PR that asked, not on this one.
 Once it is approved, run Step 3 again. A session with no Slack tool can't read the decision: like
 one that can't keep waiting, it stops and gives the resume command.
 
