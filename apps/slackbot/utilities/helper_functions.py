@@ -1183,6 +1183,13 @@ def time_str_to_int(time: str) -> int:
     return int(time.replace(":", ""))
 
 
+def hhmm_to_picker_time(value: str | None) -> str | None:
+    """Convert a stored ``HHMM`` time to the ``HH:MM`` a Slack timepicker takes, or None if it isn't a valid time."""
+    if not value or not re.fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9]", value):
+        return None
+    return f"{value[:2]}:{value[2:]}"
+
+
 def current_date_cst() -> date:
     """Returns the current date in US/Central timezone."""
     return datetime.now(pytz.timezone("US/Central")).date()
