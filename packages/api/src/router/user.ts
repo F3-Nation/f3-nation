@@ -815,7 +815,9 @@ export const userRouter = {
             } catch (error) {
               if (isDuplicateEmailError(error)) {
                 throw new ORPCError("BAD_REQUEST", {
-                  message: `A user with the email address "${_email ?? ""}" already exists. Please use a different email address.`,
+                  // Callers log this text, so it must not hold the address.
+                  message:
+                    "A user with this email address already exists. Please use a different email address.",
                 });
               }
               if (["40P01", "55P03"].includes(getPgError(error)?.code ?? "")) {

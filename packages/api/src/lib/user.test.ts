@@ -41,8 +41,22 @@ describe("isDuplicateEmailError", () => {
       true,
     ],
     [
+      "unique violation on users_email_key wrapped in cause",
+      new Error("x", {
+        cause: { code: "23505", constraint_name: "users_email_key" },
+      }),
+      true,
+    ],
+    [
       "unique violation on another constraint",
       { code: "23505", constraint_name: "users_f3_name_key" },
+      false,
+    ],
+    [
+      "wrapped unique violation on another constraint",
+      new Error("x", {
+        cause: { code: "23505", constraint_name: "users_f3_name_key" },
+      }),
       false,
     ],
     ["unique violation without a constraint", { code: "23505" }, false],
