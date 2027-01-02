@@ -1,4 +1,6 @@
 import {
+  accountMergeRequestEmails,
+  accountMergeRequests,
   achievements,
   achievementsXUsers,
   apiKeys,
@@ -19,6 +21,8 @@ import {
   eventTagsXEvents,
   eventTagsXEventInstances,
   eventTypes,
+  expansions,
+  expansionsXUsers,
   locations,
   oauthAccessTokens,
   oauthAuthorizationCodes,
@@ -41,6 +45,7 @@ import {
   providerRateLimit,
   providerSession,
   providerVerification,
+  retiredEmails,
   roles,
   rolesXApiKeysXOrg,
   rolesXPermissions,
@@ -53,6 +58,8 @@ import {
 } from "../drizzle/schema";
 
 export const schema = {
+  accountMergeRequestEmails,
+  accountMergeRequests,
   achievements,
   achievementsXUsers,
   attendance,
@@ -69,11 +76,14 @@ export const schema = {
   eventTagsXEventInstances,
   eventTypes,
   eventsXEventTypes,
+  expansions,
+  expansionsXUsers,
   locations,
   orgs,
   permissions,
   positions,
   positionsXOrgsXUsers,
+  retiredEmails,
   roles,
   rolesXApiKeysXOrg,
   rolesXPermissions,

@@ -72,6 +72,33 @@ describe.runIf(target.inProcess)("session and header rules", () => {
     );
   });
 
+  // The body has no Content-Type, so a browser sends it without a preflight.
+  it("refuses to merge accounts for a cookie without an Authorization header", async () => {
+    const cookie = await sessionCookie({ roles: ADMIN_COOKIE_ROLES });
+    const res = await target.invoke(
+      new Request(
+        req("/v1/account-merge/admin-direct-merge", {
+          method: "POST",
+          headers: { "x-forwarded-for": IP(7), cookie },
+        }),
+        {
+          body: new TextEncoder().encode(
+            JSON.stringify({
+              keptEmail: "kept@example.com",
+              oldEmails: ["old@example.com"],
+              reason: "test",
+              commit: true,
+            }),
+          ),
+        },
+      ),
+    );
+    await expectUnauthorized(
+      res,
+      "A merge needs an Authorization header. A session cookie alone isn't enough.",
+    );
+  });
+
   it("rejects a bearer token sent without a Client header, with the exact message", async () => {
     await expectUnauthorized(
       await target.invoke(

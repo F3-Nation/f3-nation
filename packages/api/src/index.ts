@@ -2,6 +2,7 @@ import { os } from "@orpc/server";
 
 import { API_PREFIX_V1 } from "@acme/shared/app/constants";
 
+import { accountMergeRouter } from "./router/account-merge";
 import { achievementRouter } from "./router/achievement";
 import { apiKeyRouter } from "./router/api-key";
 import { attendanceRouter } from "./router/attendance";
@@ -32,6 +33,7 @@ export { notifyMapDataChange } from "./lib/webhook-events";
 export type { WebhookEvent } from "./lib/webhook-events";
 
 export const router = os.prefix(API_PREFIX_V1).router({
+  accountMerge: os.prefix("/account-merge").router(accountMergeRouter),
   achievement: os.prefix("/achievement").router(achievementRouter),
   apiKey: os.prefix("/api-key").router(apiKeyRouter),
   attendance: os.prefix("/attendance").router(attendanceRouter),
