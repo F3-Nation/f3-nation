@@ -662,6 +662,7 @@ name = "f3-nation-slack-bot"
 version = "2.19.0"
 source = { editable = "apps/slackbot" }
 dependencies = [
+    { name = "aiohttp" },
     { name = "cloud-sql-python-connector" },
     { name = "cryptography" },
     { name = "f3-data-models" },
@@ -706,6 +707,7 @@ scripts = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = "==3.14.5" },
     { name = "cloud-sql-python-connector", specifier = "==1.24.3" },
     { name = "cryptography", specifier = "==50.0.2" },
     { name = "f3-data-models", editable = "packages/db-python" },

@@ -89,9 +89,17 @@ All refresh paths share one function:
 2. Re-read the row. Both the initial token lookup and this locked read
    return no bot for a blocked installation. If the token no longer expires within the refresh window,
    another process already refreshed it, so return the stored token.
-3. Otherwise call `TokenRotator` with the decrypted refresh token, write the
-   new access token, expiry and encrypted refresh token, and commit. Committing
-   releases the lock.
+3. Otherwise call `TokenRotator` with the decrypted refresh token. If the
+   outcome is ambiguous under AC-21,
+   retry once immediately under the same lock if at least one second remains.
+   Both requests share a 2.5-second deadline including response body reads.
+   Slack may have completed part of the operation but may still accept
+   the original refresh token briefly. Disable SDK retries. Honor `NO_PROXY` for the renewal host.
+   Commit only a complete bot response with nonblank access and refresh
+   tokens and a positive integer lifetime. A failed renewal preserves the stored
+   credentials, but Slack may already have revoked them. Record a terminal
+   rejection on either attempt under the same lock (AC-20).
+   Retry a failed save with the issued credentials, not another Slack call.
 4. If the lock times out, re-read the row and return its token without
    refreshing.
 
@@ -139,8 +147,11 @@ refreshes earlier than its window.
   token. The row holds the new access token, the new expiry, and a refresh
   token that decrypts to Slack's new value.
 - **AC-3** — GIVEN two processes that both find the same workspace's token
-  near expiry WHEN they run the refresh procedure concurrently THEN Slack is
-  called exactly once, and both return the token that was saved.
+  near expiry WHEN they run the refresh procedure concurrently and Slack
+  returns a complete success on the first call THEN Slack is called exactly
+  once, and both return the token that was saved. If the first attempt fails ambiguously
+  and the retry succeeds, both return the saved token after two
+  calls total.
 - **AC-4** — GIVEN a row holding a token that expires at time T WHEN any
   write offers a token that expires before T, or a token with no expiry, THEN
   the row is unchanged. GIVEN an unblocked row whose token has no
@@ -253,6 +264,18 @@ refreshes earlier than its window.
   only an OAuth installation can restore a blocked workspace, including with
   a non-rotating token. Otherwise, saving a different access token and a refresh token under the
   expiry guard clears both fields in the same transaction.
+- **AC-21** — GIVEN a due renewal WHEN Slack rate-limits it, returns a status
+  outside HTTP 200, 500, 502, 503 or 504, or explicitly rejects it without
+  `internal_error` or `fatal_error`, THEN make one call. DNS, TLS and proxy
+  failures also stop after one call. WHEN the connection breaks, the HTTP
+  response cannot be parsed, or a reply with one of the listed statuses is
+  unreadable, carries either of those error codes or lacks a complete
+  replacement pair on success, THEN retry once if at least one second remains.
+  If no call yields a complete success, preserve the stored credentials and
+  log one refresh failure. A terminal rejection on either attempt records the
+  block described in AC-20, changing only `bot_refresh_error` and
+  `bot_refresh_blocked_at`. Other failed renewals leave the row unchanged.
+  Never save a partial pair.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -310,7 +333,8 @@ Rotation can't be disabled on a Slack app, so the order is binding:
 
 ## 7. Critical-path test cases
 
-- AC-3 against a real Postgres: two concurrent refreshes, one Slack call.
+- AC-3, AC-20 and AC-21 against Postgres: verify call counts and stored credentials
+  for concurrent refreshes, retries and rejections.
 - AC-2 and AC-7 round trip: refresh, save, decrypt.
 - AC-8: the sweep refreshes near-expiry rows and survives one failing workspace.
 - AC-14: the static boundary test over Slackbot source.
@@ -325,8 +349,17 @@ Rotation can't be disabled on a Slack app, so the order is binding:
 Events through the Slackbot's logging helpers. They never include token
 values, refresh tokens or key material, only the team ID.
 
+- `slack.token.refresh_retry`: team ID, path and reason (`unreadable`,
+  `incomplete`, `server_error` or `transport`) before the second attempt.
 - `slack.token.refreshed`: team ID, path (`authorize`, `getter`, `sweep`).
-- `slack.token.refresh_failed`: team ID, path, Slack error code. `path` is
+- `slack.token.refresh_failed`: team ID, path, error type and Slack error code when
+  available. Include `http_status` for non-200 API errors and
+  `connection_error_type` for DNS, TLS and proxy failures, never the exception
+  message. If a proxy rejects the tunnel request, include its numeric
+  `proxy_status` separately from Slack’s HTTP status. Ambiguous failures
+  include the reason for the final attempt.
+  When the deadline prevents a retry, retain the first attempt's reason and
+  Slack code, if present, and include `retry_skipped: insufficient_time`. `path` is
   `save_bot_locked` when the database rejects the write or commit of an
   install, a Bolt `save_bot`, or a rotation or conversion save retry,
   `install` when an OAuth install hits a lock timeout or an encryption-key

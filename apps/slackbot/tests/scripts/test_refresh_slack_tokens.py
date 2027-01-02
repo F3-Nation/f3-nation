@@ -312,7 +312,13 @@ def test_hourly_rejection_skips_member_sync_until_reinstalled(isolated_postgres,
         renewals.append(refresh_token)
         if refresh_token == "refresh-T_BLOCKED":
             raise _rejection("invalid_refresh_token")
-        return {"ok": True, "token_type": "bot", "access_token": "renewed", "expires_in": 43200}
+        return {
+            "ok": True,
+            "token_type": "bot",
+            "access_token": "renewed",
+            "refresh_token": "renewed-refresh",
+            "expires_in": 43200,
+        }
 
     def members(self):
         lookups.append(self.team_id)
