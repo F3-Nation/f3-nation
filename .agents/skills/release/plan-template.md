@@ -187,11 +187,15 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
     for STATUS in requested queued pending waiting in_progress; do
       RUNS=$(gh run list -R F3-Nation/f3-nation --workflow "deploy-$APP.yml" --status "$STATUS" --limit 1000 --json databaseId --jq '.[].databaseId') \
         || { IN_FLIGHT="lookup failed"; break; }
-      for RUN in $RUNS; do
+      for RUN in $(echo "$RUNS"); do
         STAGING_PENDING=$(gh run view "$RUN" -R F3-Nation/f3-nation --json jobs \
           --jq '[.jobs[] | select(.name | endswith("deploy-staging"))] | length == 0 or any(.status != "completed")') \
           || STAGING_PENDING="lookup failed"
-        [ "$STAGING_PENDING" = false ] || IN_FLIGHT="$STAGING_PENDING"
+        if [ "$STAGING_PENDING" = "lookup failed" ]; then
+          IN_FLIGHT="lookup failed"
+        elif [ "$STAGING_PENDING" = true ] && [ "$IN_FLIGHT" != "lookup failed" ]; then
+          IN_FLIGHT=true
+        fi
       done
     done
     echo "$APP serves $VERSION: $SERVES"
