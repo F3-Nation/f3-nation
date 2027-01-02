@@ -24,11 +24,7 @@ const LABEL = "ready for human review";
 // This list is not kept in sync automatically: if a review bot is added,
 // removed, or its account changes, update it here by hand, or its threads
 // go unnoticed by condition 3.
-const BOT_LOGINS = [
-  "coderabbitai",
-  "greptile-apps",
-  "qodo-free-for-open-source-projects",
-];
+const BOT_LOGINS = ["coderabbitai", "greptile-apps", "qodo-code-review"];
 
 // GitHub reports a skipped job's conclusion as "skipped", and a job-level
 // `if:` that never runs a required job also lands here as "skipped" or

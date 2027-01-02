@@ -3,16 +3,37 @@ import re
 from logging import Logger
 
 import requests
-from f3_data_models.models import Org, Role, Role_x_User_x_Org, SlackUser
+from f3_data_models.models import Org, SlackUser
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
 from features import connect
+from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.api_client.refusal import describe_refusal
 from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_admin_users
-from utilities.helper_functions import get_user, safe_get, upload_files_to_storage
+from utilities.helper_functions import get_user, inactive_user_names, listed_names, safe_get, upload_files_to_storage
 from utilities.slack import actions, orm
+
+SAVE_FAILED = "Your changes weren't saved. Please try again."
+NOT_REGION_ADMIN = "Your changes weren't saved because you aren't an admin of this region."
+INACTIVE_ACCOUNT = "Your changes weren't saved because your F3 account isn't active."
+
+# Form labels for the API fields this form sends, so a refused field is named the way the member sees it.
+REGION_FIELD_LABELS = {
+    "name": "Region Title",
+    "description": "Region Description",
+    "website": "Region Website",
+    "email": "Region email",
+    "twitter": "Region Twitter",
+    "facebook": "Region Facebook",
+    "instagram": "Region Instagram",
+    "logoUrl": "Region Logo",
+    "meta": "Default PAX Vault Filters",
+    "admins": "Region Admins",
+}
 
 
 def build_region_form(
@@ -70,12 +91,48 @@ def build_region_form(
         )
 
 
+def save_region_details(region_id: int, acting_user_id: int, fields: dict) -> dict:
+    """Saves the region's details and admins through the API in one step, on the member's behalf."""
+    return get_f3_api_client().patch(f"/v1/org/region/{region_id}", json=fields, acting_user_id=acting_user_id)
+
+
+def _refusal_message(error: F3ApiError, logger: Logger) -> str | None:
+    """Why the API refused the save, or None for a fault that isn't about the member or what they typed."""
+    message, summary, code = describe_refusal(error, REGION_FIELD_LABELS, SAVE_FAILED)
+    if error.status_code == 401:
+        # Under the bot's own key the API refuses every member, so the refusal says nothing about this one.
+        if not get_f3_api_client().acts_for_users:
+            return None
+        message = {"UNAUTHORIZED": NOT_REGION_ADMIN, "ACTING_USER_INVALID": INACTIVE_ACCOUNT}.get(code)
+    elif error.status_code not in (400, 409) and code != "NOT_FOUND":
+        message = None
+    if message:
+        logger.warning(f"slackbot.region.save_refused status={error.status_code} {summary}")
+    return message
+
+
 def handle_region_edit(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     form_data = REGION_FORM.get_selected_values(body)
 
+    acting_user_id = get_user(safe_get(body, "user", "id"), region_record, client, logger).user_id
     admin_users_slack = safe_get(form_data, actions.REGION_ADMINS)
     admin_users: list[SlackUser] = [get_user(user_id, region_record, client, logger) for user_id in admin_users_slack]
-    admin_user_ids = [u.user_id for u in admin_users]
+    admin_user_ids = {u.user_id for u in admin_users}
+    # The form shows only admins with a Slack account in this workspace, so only they can be removed here.
+    # The others are managed in the admin portal.
+    existing_admin_users = get_admin_users(region_record.org_id, slack_team_id=region_record.team_id)
+    shown_admin_user_ids = {u[1].user_id for u in existing_admin_users if safe_get(u[1], "user_id")}
+
+    # The API's refusal doesn't say who is inactive. It accepts current admins who are, so only new ones are checked.
+    inactive_names = inactive_user_names([u for u in admin_users if u.user_id not in shown_admin_user_ids])
+    if inactive_names:
+        send_error_response(
+            body,
+            client,
+            f"Your changes weren't saved: these members' F3 accounts are inactive: {listed_names(inactive_names)}. "
+            "Remove them from Region Admins, or have them reactivate their account, then try again.",
+        )
+        return
 
     file = safe_get(form_data, actions.REGION_LOGO, 0)
     if file:
@@ -112,47 +169,31 @@ def handle_region_edit(body: dict, client: WebClient, logger: Logger, context: d
         default_pv_filters = default_pv_filters.split("?")[1] if default_pv_filters else None
 
     fields = {
-        Org.name: safe_get(form_data, actions.REGION_NAME),
-        Org.description: safe_get(form_data, actions.REGION_DESCRIPTION),
-        Org.website: website,
-        Org.email: email,
-        Org.twitter: safe_get(form_data, actions.REGION_TWITTER),
-        Org.facebook: safe_get(form_data, actions.REGION_FACEBOOK),
-        Org.instagram: safe_get(form_data, actions.REGION_INSTAGRAM),
+        "name": safe_get(form_data, actions.REGION_NAME),
+        "description": safe_get(form_data, actions.REGION_DESCRIPTION),
+        "website": website,
+        "email": email,
+        "twitter": safe_get(form_data, actions.REGION_TWITTER),
+        "facebook": safe_get(form_data, actions.REGION_FACEBOOK),
+        "instagram": safe_get(form_data, actions.REGION_INSTAGRAM),
+        "admins": {
+            "managedUserIds": sorted(shown_admin_user_ids | admin_user_ids),
+            "adminUserIds": sorted(admin_user_ids),
+        },
     }
     if logo_url:
-        fields[Org.logo_url] = logo_url
+        fields["logoUrl"] = logo_url
     if default_pv_filters:
-        org_record = DbManager.get(Org, region_record.org_id)
-        org_meta = org_record.meta if org_record else {}
-        org_meta[actions.REGION_DEFAULT_PV_FILTERS] = default_pv_filters
-        fields[Org.meta] = org_meta
+        fields["meta"] = {actions.REGION_DEFAULT_PV_FILTERS: default_pv_filters}
 
-    DbManager.update_record(Org, region_record.org_id, fields)
-
-    admin_role_id = DbManager.find_first_record(Role, filters=[Role.name == "admin"]).id
-    admin_records = [
-        Role_x_User_x_Org(
-            role_id=admin_role_id,
-            org_id=region_record.org_id,
-            user_id=user_id,
-        )
-        for user_id in admin_user_ids
-        if user_id
-    ]
-
-    # pull existing admin users, only delete those that have slack users (other admins should be managed in maps)
-    existing_admin_users = get_admin_users(region_record.org_id, slack_team_id=region_record.team_id)
-    existing_admin_users_ids = [u[1].user_id for u in existing_admin_users if safe_get(u[1], "user_id")]
-    DbManager.delete_records(
-        Role_x_User_x_Org,
-        filters=[
-            Role_x_User_x_Org.org_id == region_record.org_id,
-            Role_x_User_x_Org.role_id == admin_role_id,
-            Role_x_User_x_Org.user_id.in_(existing_admin_users_ids),
-        ],
-    )
-    DbManager.create_or_ignore(Role_x_User_x_Org, admin_records)
+    try:
+        save_region_details(region_record.org_id, acting_user_id, fields)
+    except F3ApiError as error:
+        message = _refusal_message(error, logger)
+        if message is None:
+            raise
+        send_error_response(body, client, message)
+        return
 
     if file and not logo_url:
         send_error_response(

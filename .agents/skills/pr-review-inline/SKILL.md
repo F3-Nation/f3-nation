@@ -1,7 +1,7 @@
 ---
 name: pr-review-inline
 description: 'Use when the user wants a GitHub pull request reviewed with the findings posted as inline, line-level comments on the PR ("review PR #N and comment inline", "inline PR review", "leave inline review comments"). Not for reading or addressing comments already on a PR — use address-pr-comments.'
-compatibility: Any agent with a shell (Claude Code, Codex, Cursor and others). Needs git and gh (authenticated). Every prompt it uses ships with it, so no plugin or other skill is needed; a sub-agent tool gives each reviewer its own context.
+compatibility: Any agent with a shell (Claude Code, Codex, Cursor and others). Needs git and gh (authenticated), and a Slack tool to raise architecture questions. Every prompt it uses ships with it, so no plugin or other skill is needed; a sub-agent tool gives each reviewer its own context.
 ---
 
 # Inline PR Review
@@ -20,7 +20,10 @@ Conventions:
   comments go in one `COMMENT` review, so the author gets one notification and the
   conversation shows one review instead of a review per comment. The review's body only counts
   the findings; every finding lives in its inline comment. The one top-level comment is the
-  short "no issues" note a clean review posts (Step 9).
+  short "no issues" note a clean review posts (Step 9). The
+  [impact review](impact-review.md) comments are separate from the findings.
+- **High-impact PRs wait for a person.** A PR that changes the architecture or a core behavior
+  gets no code review until a codeowner approves it (Step 4).
 - **Every comment serves two readers.** A plain-language explanation for a human who may not
   read the code, then a `## For the coding agent` section with a self-contained spec an AI agent
   can execute without any other context ([`comment-format.md`](comment-format.md)).
@@ -116,6 +119,16 @@ account you post as (`gh api user --jq .login`):
   user who, and ask whether to continue before going further. Never remove another assignee.
 - **Otherwise:** `gh pr edit <n> --repo {owner}/{name} --add-assignee @me`. If that fails (no
   write access, or a cross-repo target), say so in the report and carry on.
+
+**The bots go first** (skip for `--dry-run`, `--rereview`, a draft, or your own PR). Run this
+review only once the AI review bots have finished and every thread they opened is resolved; the
+[impact review](impact-review.md) fires at that point. The bots, and how each shows that it has
+finished, are in the header of
+`git show refs/remotes/origin/main:.agents/skills/review-pr/scripts/review-watch.sh`. Check their
+reviews and the PR's review threads; when a bot is still working or one of its threads is open, say
+which, post nothing and stop, unless the user says to review anyway. A bot that hasn't posted
+within 30 minutes of the PR being marked ready isn't coming, and the `skip-ai-review` label turns
+CodeRabbit and Greptile off, but not Qodo.
 
 ## Step 2 — Fetch the PR without checking it out
 
@@ -330,6 +343,19 @@ closed only when you confirm the code now does what the comment asked, or a late
 why it is intended and no one disputes it. Anything you can't confirm stays open. Step 9 reads
 this list, because the review can say nothing new about a problem it was told to skip.
 
+### Impact review
+
+Now, with the bots' threads closed (Step 1) and before any reviewer runs, apply
+[`impact-review.md`](impact-review.md) to the PR: flag it when in doubt, label it, ask in
+`#codeowners`, or pass a decision made there on to the PR. Starting this skill approves those
+posts.
+
+**Stop here when the PR is under impact review with no approval.** Never run the reviewers on a PR
+labeled `impact review` unless its newest impact comment approves it. Post no findings and no
+clean-review comment, run Step 10's cleanup, report the impact review (the summary from Step 3 and
+[`report.md`](report.md)'s impact section), then [wait](#waiting-for-an-impact-decision). With
+`--dry-run`, draft the question and carry on with the review, since nothing is posted.
+
 ### Check the threads already resolved
 
 Resolving a thread is the author's to do, and GitHub lets a PR merge once every thread is
@@ -386,6 +412,7 @@ re-read the same few lines. It runs only when every one of these holds; when any
 review is full:
 
 - the PR isn't gated (Step 1);
+- the PR isn't labeled `impact review`;
 - at most 50 changed lines in at most 5 files, counted as Step 3 records them;
 - no changed file is agent instructions, and the diff touches no item on Step 3's safety
   checklist;
@@ -714,6 +741,14 @@ actually posted, and Step 9 dropped no finding, append one line, even when zero 
 
 Then give the user the final report in the conversation, in the order and with the sections
 [`report.md`](report.md) lists.
+
+## Waiting for an impact decision
+
+After stopping at Step 4,
+[wait for the decision](impact-review.md#wait-for-a-decision), and answer on the PR when it comes,
+through any ❌ until it is approved. Once approved, run this skill's review on the PR from Step 1.
+A run started by `review-pr` returns instead and leaves the waiting to it. A session that can't
+keep waiting says so, and that running this skill again picks the decision up.
 
 ## Changing this skill
 

@@ -1,7 +1,7 @@
 ---
 name: pr-local-test
 description: 'Use when the user wants a GitHub pull request tested hands-on, by running it ("test PR #N", "test my PR locally", "verify PR N works", "QA this PR", "run through PR N before I approve it"), possibly several PRs in parallel, or wants leftover pr-local-test sandboxes listed or cleaned up. The user''s own PR runs in a sandbox on their computer; anyone else''s runs on a throwaway GitHub machine, never on this computer. Not for code-only reviews without running anything — use pr-review-inline.'
-compatibility: macOS, Linux, or WSL 2 with bash, git, gh (authenticated) and jq. Testing the user's own PR also needs curl, openssl, Docker, and lsof (macOS) or ss (Linux), and uses a Playwright tool or the Playwright CLI for browser checks if available. Testing anyone else's PR also needs python3, and an account that can start this repository's workflows.
+compatibility: macOS, Linux, or WSL 2 with bash, git, gh (authenticated) and jq. Testing the user's own PR also needs curl, openssl, Docker, and lsof (macOS) or ss (Linux), and uses a Playwright tool or the Playwright CLI for browser checks if available. Testing anyone else's PR also needs python3 and a codeowner's GitHub account.
 ---
 
 # Local PR Test
@@ -16,10 +16,10 @@ and dev servers, the whole time, and several runs can go at once.
 [Phase 0](#phase-0--pre-flight-read-only), and stop if it fails. Then compare
 `gh pr view <N> --json author --jq .author.login` with `gh api user --jq .login`:
 
-| The PR's author       | Where it runs                                                                                                                                         |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The signed-in account | A sandbox on this computer: the phases below, as written. If the user asks for GitHub instead (no Docker, a slow computer), use the other row         |
-| Anyone else, or a bot | A throwaway GitHub machine: follow [`sandbox.md` § Run the whole test](sandbox.md#run-the-whole-test), which says how each phase below changes for it |
+| The PR's author       | Where it runs                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The signed-in account | A sandbox on this computer: the phases below, as written. If a codeowner asks for GitHub instead (no Docker, a slow computer), use the other row                                      |
+| Anyone else, or a bot | A throwaway GitHub machine: only a codeowner can start one. Follow [`sandbox.md` § Run the whole test](sandbox.md#run-the-whole-test), which says how each phase below changes for it |
 
 This is the **last check before the final review**: pr-review-inline, the author's fixes,
 address-pr-comments for what's still open, then this skill once review feedback is resolved.
@@ -138,7 +138,8 @@ from the PR's Dockerfiles, claims a free port block, and creates a detached work
 
 - Exit code 7 with `NOT_YOUR_PR`: the signed-in GitHub account didn't open this PR, its branch is
   in someone else's fork, or GitHub couldn't say. Nothing was fetched. Tell the user the `REASON`
-  and test it on a GitHub machine instead ([`sandbox.md`](sandbox.md#run-the-whole-test)).
+  and, if they're a codeowner, test it on a GitHub machine instead
+  ([`sandbox.md`](sandbox.md#run-the-whole-test)).
 - Exit code 6 with `NEEDS_APPROVAL=<sha>`: the PR holds commits this repository has no
   record of making on this computer, such as a teammate's push, a suggestion committed on
   GitHub, a rebased commit, or the user's own work from another computer or clone.
@@ -174,7 +175,8 @@ never the agent, whatever the calling skill said about approvals:
    and recommend not running it.
 3. Ask whether to run them here. On a clear yes, repeat the command with `--approved <sha>`, the
    full sha `NEEDS_APPROVAL` printed. If the PR has moved since, the helper asks again for the new
-   head. On a no, offer to test it on a [GitHub machine](sandbox.md#run-the-whole-test) instead.
+   head. On a no, offer a codeowner a test on a
+   [GitHub machine](sandbox.md#run-the-whole-test) instead.
    With nobody to ask, end the run and report the list.
 
 ## Phase 2 — Understand the change

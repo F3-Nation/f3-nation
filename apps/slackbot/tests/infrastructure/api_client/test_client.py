@@ -264,6 +264,12 @@ class F3ApiClientTest(unittest.TestCase):
             call = self._post_with_acting_user(env, 20)
             self.assertNotIn("headers", call.kwargs, env)
 
+    def test_reports_whether_it_acts_for_users(self):
+        for value, expected in (("true", True), ("false", False)):
+            env = {"F3_API_KEY": "test-key", "F3_API_ACT_FOR_USERS": value}
+            with patch.dict(os.environ, env, clear=True):
+                self.assertIs(F3ApiClient().acts_for_users, expected)
+
     def test_omits_the_header_when_no_acting_user_is_given(self):
         call = self._post_with_acting_user({"F3_API_ACT_FOR_USERS": "true"}, None)
         self.assertNotIn("headers", call.kwargs)
