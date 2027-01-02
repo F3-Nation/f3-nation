@@ -6,6 +6,7 @@ viewer's admin role or Site Q position up in it.
 
 import copy
 from datetime import date, timedelta
+from http.client import RemoteDisconnected
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -21,7 +22,9 @@ from f3_data_models.models import (
     Role_x_User_x_Org,
     SlackSpace,
 )
+from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from slack_sdk.http_retry import handler as retry_handler
 from sqlalchemy.orm import Session
 
 from features import backblast
@@ -569,7 +572,9 @@ REFUSED = SlackApiError("secret detail", {"error": "messages_tab_disabled"})
 MAY_HAVE_POSTED = {
     "timeout": TimeoutError("secret detail"),
     "internal_error": SlackApiError("secret detail", {"error": "internal_error"}),
-    "unreadable_response": SlackApiError("secret detail", {"status": 502, "body": "Bad Gateway"}),
+    "unreadable_response": SlackApiError(
+        "secret detail", {"ok": False, "error": "Received a response in a non-JSON format: Bad Gateway"}
+    ),
 }
 
 
@@ -626,6 +631,27 @@ def test_a_reminder_slack_does_not_confirm_is_reported_and_logged(db, region_rec
         type(error).__name__ for error in failures.values()
     )
     assert "secret detail" not in str(logger.mock_calls)
+
+
+def test_a_reminder_is_not_retried_after_the_connection_drops(db, region_record, monkeypatch):
+    """A rate-limited retry would read as a refusal, though Slack may have posted the first attempt."""
+    _seed_missing_backblast(db)
+    _make_site_q(db, CO_Q_USER)
+    client = WebClient(token="synthetic-token", proxy="")
+    rate_limited = {"status": 429, "headers": {}, "body": '{"ok": false, "error": "ratelimited"}'}
+    send = MagicMock(side_effect=[RemoteDisconnected("response lost"), rate_limited])
+    monkeypatch.setattr(client, "_perform_urllib_http_request_internal", send)
+    monkeypatch.setattr(retry_handler.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(client, "views_update", MagicMock())
+
+    _tap(PAX_USER, "Notify Site Q", region_record, client)
+
+    assert send.call_count == 1
+    assert _notice(_view(client)) == (
+        "Slack confirmed 0 of 1 reminders. "
+        f"The reminder may have reached <@{SLACK_IDS[CO_Q_USER]}>, so check with them before sending another."
+    )
+    assert client.retry_handlers
 
 
 def test_a_site_q_with_two_matching_positions_is_reminded_once(db, region_record):

@@ -614,18 +614,21 @@ def handle_missing_backblasts_overflow(
         target_slack_ids = list(dict.fromkeys(target_slack_ids))
         missed_slack_ids = []
         unconfirmed_slack_ids = []
+        # Without the SDK's retry: a refused retry would hide that the first attempt may have been posted.
+        reminder_client = copy.copy(client)
+        reminder_client.retry_handlers = []
         for target_id in target_slack_ids:
             try:
-                client.chat_postMessage(
+                reminder_client.chat_postMessage(
                     channel=target_id,
                     text=notify_text,
                     blocks=notify_blocks_rendered,
                 )
             except Exception as e:
                 # Only an error code from Slack proves a refusal: after a timeout or an unreadable response, the message
-                # may have been posted.
-                slack_error = e.response.get("error") if isinstance(e, SlackApiError) else None
-                if slack_error and slack_error not in SLACK_UNCONFIRMED_ERRORS:
+                # may have been posted. For a response that isn't JSON, the SDK puts a sentence where the code goes.
+                slack_error = (e.response.get("error") if isinstance(e, SlackApiError) else None) or ""
+                if re.fullmatch(r"[a-z0-9_]+", slack_error) and slack_error not in SLACK_UNCONFIRMED_ERRORS:
                     missed_slack_ids.append(target_id)
                 else:
                     unconfirmed_slack_ids.append(target_id)
