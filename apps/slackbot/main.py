@@ -22,6 +22,7 @@ from slack_sdk.web import WebClient
 from features import strava
 from features.calendar.event_instance import EventCreatorNotQError
 from features.calendar.series import PartialSeriesCreateError, SeriesAccessError, SeriesEditError, series_date_errors
+from infrastructure.api_client.client import check_api_base_url
 from infrastructure.api_client.exceptions import (
     F3ApiAuthError,
     F3ApiError,
@@ -94,6 +95,9 @@ else:
 # Sends ERROR records to PostHog; does nothing without POSTHOG_KEY or when SLACKBOT_ENV is local/test.
 install_error_tracking(app="slackbot")
 check_encryption_key()
+if not check_api_base_url():
+    # Fail the revision at startup instead of at the first API call.
+    raise RuntimeError("F3_API_BASE_URL is required when SLACKBOT_ENV is not production")
 
 _app = None
 _app_lock = threading.Lock()

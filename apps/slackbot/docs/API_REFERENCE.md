@@ -39,6 +39,8 @@ and reads its configuration from the environment:
 - `F3_API_BASE_URL`: which API to call. Required unless `SLACKBOT_ENV` is
   `production`: when it is unset or blank anywhere else, the client refuses to
   start and names the variable, rather than defaulting to the Production API.
+  The service and the hourly job check it at startup and stop, logging
+  `slack.f3_api.base_url_missing`.
   In production, unset or blank defaults to `https://api.f3nation.com`.
 - `F3_API_ACT_FOR_USERS`: `true` sends the acting user a caller passes as
   `acting_user_id` in the `acting-user-id` header. The API then checks that

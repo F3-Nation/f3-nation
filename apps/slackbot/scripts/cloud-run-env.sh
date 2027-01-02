@@ -382,11 +382,12 @@ done
 
 # Per-environment env vars (from env file, not secrets)
 # --update-env-vars never removes a key, so an unset ADMIN_TEAM_ID,
-# F3_API_ACT_FOR_USERS, POSTHOG_KEY or POSTHOG_HOST goes to --remove-env-vars.
-# Clearing the act-for-users flag turns that off. Clearing the PostHog key
-# turns error reporting off; clearing the host returns reports to the PostHog
-# default.
-OPTIONAL_ENV_VARS=(ADMIN_TEAM_ID F3_API_ACT_FOR_USERS POSTHOG_KEY POSTHOG_HOST)
+# F3_API_BASE_URL, F3_API_ACT_FOR_USERS, POSTHOG_KEY or POSTHOG_HOST goes to
+# --remove-env-vars. Clearing the API base URL returns the production bot to
+# https://api.f3nation.com. Clearing the act-for-users flag turns that off.
+# Clearing the PostHog key turns error reporting off; clearing the host returns
+# reports to the PostHog default.
+OPTIONAL_ENV_VARS=(ADMIN_TEAM_ID F3_API_BASE_URL F3_API_ACT_FOR_USERS POSTHOG_KEY POSTHOG_HOST)
 REMOVE_ENV_VARS=()
 for var in "${ENV_FILE_VARS[@]}"; do
   value="${!var:-}"

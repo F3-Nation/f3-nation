@@ -1,7 +1,10 @@
 import importlib
+import logging
 import os
 import sys
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -14,6 +17,39 @@ def test_import_does_not_create_slack_app():
 
     create_slack_app.assert_not_called()
     assert main._app is None
+
+
+def _reload_main(env):
+    root = logging.getLogger()
+    previous_handlers, previous_level = root.handlers[:], root.level
+    try:
+        with patch("dotenv.load_dotenv"), patch.dict(os.environ, {k: v for k, v in env.items() if v is not None}):
+            for name in [name for name, value in env.items() if value is None]:
+                del os.environ[name]
+            importlib.reload(main)
+    finally:
+        for handler in root.handlers:
+            if handler not in previous_handlers:
+                handler.close()
+        root.handlers[:] = previous_handlers
+        root.setLevel(previous_level)
+
+
+@pytest.mark.parametrize("base_url", [None, "", "   "])
+def test_service_stops_at_startup_without_an_api_base_url_outside_production(caplog, base_url):
+    try:
+        with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="F3_API_BASE_URL"):
+            _reload_main({"SLACKBOT_ENV": "staging", "F3_API_BASE_URL": base_url})
+        assert "slack.f3_api.base_url_missing" in [record.getMessage() for record in caplog.records]
+    finally:
+        _reload_main({})
+
+
+def test_service_starts_without_an_api_base_url_in_production():
+    try:
+        _reload_main({"SLACKBOT_ENV": "production", "F3_API_BASE_URL": None})
+    finally:
+        _reload_main({})
 
 
 def test_get_slack_app_is_a_singleton_and_registers_listeners():

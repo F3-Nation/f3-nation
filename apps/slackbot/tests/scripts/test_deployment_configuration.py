@@ -448,6 +448,8 @@ def test_prod_without_an_api_base_url_still_updates(tmp_path: Path):
     assert result.returncode == 0, result.stdout + result.stderr
     updates = [c for c in calls if c[:3] in (["run", "services", "update"], ["run", "jobs", "update"])]
     assert len(updates) == 2
+    for call in updates:
+        assert "F3_API_BASE_URL" in call[call.index("--remove-env-vars") + 1].split(",")
 
 
 FERNET_KEY_A = "A" * 43 + "="

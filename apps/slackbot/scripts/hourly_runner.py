@@ -10,6 +10,7 @@ import argparse
 import requests
 from google.cloud.logging_v2.handlers import StructuredLogHandler, setup_logging
 
+from infrastructure.api_client.client import check_api_base_url
 from infrastructure.error_tracking import flush_error_tracking, install_error_tracking
 
 # from features import canvas
@@ -178,6 +179,8 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
     try:
         check_encryption_key()
+        if not check_api_base_url():
+            return 1
         parser = argparse.ArgumentParser(description="Run hourly scripts")
         parser.add_argument("--force", action="store_true")
         parser.add_argument("--skip-reporting", action="store_true")
