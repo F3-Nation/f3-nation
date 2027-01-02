@@ -4,6 +4,7 @@ import pytest
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
+    BackblastDismissal,
     Base,
     Event,
     EventInstance,
@@ -521,7 +522,10 @@ def test_qs_awaiting_a_backblast_cover_other_regions_open_events(three_regions):
         session.get(EventInstance, 22).series_id = 1
         session.get(EventInstance, 31).series_exception = Series_Exception.closed
         session.get(EventInstance, 2).backblast_ts = 1700000000.0001
-        session.get(EventInstance, 3).meta = {"backblast_reminder_dismissed": True}
+        session.add(BackblastDismissal(event_instance_id=3, kind="already_posted"))
+        # Neither the other kind nor the old key in meta hides an event from the picker.
+        session.add(BackblastDismissal(event_instance_id=4, kind="removed_from_list"))
+        session.get(EventInstance, 21).meta = {"backblast_reminder_dismissed": True}
         session.get(Attendance, 31).attendance_type = Attendance_Type.q
         session.get(Attendance, 2).attendance_type = Attendance_Type.co_q  # the viewer's HC on 3 becomes a Co-Q
         for attendance_id, event_id, user_id, attendance_type in [

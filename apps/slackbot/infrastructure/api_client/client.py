@@ -72,6 +72,11 @@ class F3ApiClient:
         }
         self._session.headers.update(self._headers)
 
+    @property
+    def acts_for_users(self) -> bool:
+        """Whether calls that name an acting user are sent on that member's behalf, not under the bot's own key."""
+        return self._acts_for_users
+
     # ------------------------------------------------------------------
     # Public verb methods
     # ------------------------------------------------------------------

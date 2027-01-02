@@ -29,9 +29,8 @@ def _log(level: int, event: str, team_id: str, **fields) -> None:
 def get_bot_token(team_id: str) -> Optional[str]:
     """The workspace's current bot token, refreshed first if it expires soon.
 
-    Falls back to the stored token when the refresh fails (the failure is
-    already logged); the token may still be valid. Returns None if the
-    workspace has no stored token.
+    After a refresh failure, fall back to the stored token only if it is
+    unblocked. Return None when no token is stored or renewal is blocked.
     """
     if constants.LOCAL_DEVELOPMENT:
         return os.environ[constants.SLACK_BOT_TOKEN]

@@ -700,6 +700,8 @@ const KEPT_TABLES = new Set([
   "audit.review_activity_boundary",
   "public.achievements_x_users",
   "public.alembic_version",
+  // Event instance ids, a fixed kind and a time only.
+  "public.backblast_dismissals",
   "public.event_instances_x_event_types",
   "public.event_tags_x_event_instances",
   "public.event_tags_x_events",
@@ -763,6 +765,7 @@ const TOUCHED_TABLES = new Set([
   "public.users",
   "public.user_strava_credentials",
   "public.slack_users",
+  // Renewal rejection codes and timestamps belong to the installation, not the destination workspace.
   "public.slack_spaces",
   "public.orgs_x_slack_spaces",
   "slackbot.f3versary_delivery_runs",

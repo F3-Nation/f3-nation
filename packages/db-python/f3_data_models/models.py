@@ -413,6 +413,8 @@ class SlackSpace(Base):
         bot_user_id (Optional[str]): The Slack user ID of the workspace's bot user.
         bot_scopes (Optional[str]): The bot's granted scopes, comma-separated as the Slack SDK stores them.
         bot_token_expires_at (Optional[datetime]): When the bot token expires. Null means the token does not rotate.
+        bot_refresh_blocked_at (Optional[datetime]): When Slack rejected renewal. While set, ignore the stored token.
+        bot_refresh_error (Optional[str]): Slack's rejection code. Null when not blocked.
         bot_refresh_token_encrypted (Optional[str]): The Slack refresh token as ciphertext only; never plaintext.
         settings (Optional[Dict[str, Any]]): Slack Bot settings for the Slack workspace.
         created (datetime): The timestamp when the record was created.
@@ -429,6 +431,8 @@ class SlackSpace(Base):
     bot_user_id: Mapped[Optional[str]]
     bot_scopes: Mapped[Optional[str]]
     bot_token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    bot_refresh_blocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    bot_refresh_error: Mapped[Optional[str]] = mapped_column(VARCHAR)
     bot_refresh_token_encrypted: Mapped[Optional[str]] = mapped_column(TEXT)
     settings: Mapped[Optional[Dict[str, Any]]]
     created: Mapped[dt_create]
@@ -1316,6 +1320,25 @@ class SlackUser(Base):
     slack_updated: Mapped[Optional[int]]
     created: Mapped[dt_create]
     updated: Mapped[dt_update]
+
+
+class BackblastDismissal(Base):
+    """One way a workout's missing backblast is no longer chased.
+
+    `already_posted` stops its Q's scheduled reminders. `removed_from_list` hides it from the region's Missing
+    Backblasts list. A workout can have both, and neither implies the other.
+    """
+
+    __tablename__ = "backblast_dismissals"
+    __table_args__ = (
+        CheckConstraint("kind IN ('already_posted', 'removed_from_list')", name="backblast_dismissals_kind_check"),
+    )
+
+    event_instance_id: Mapped[int] = mapped_column(
+        ForeignKey("event_instances.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    created: Mapped[dt_create]
 
 
 # The unique index that allows one planned Q per event instance. A write that would give an event a second

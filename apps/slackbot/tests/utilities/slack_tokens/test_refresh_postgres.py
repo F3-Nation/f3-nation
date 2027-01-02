@@ -2,6 +2,7 @@ import json
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPMessage
@@ -12,6 +13,7 @@ from f3_data_models.models import Base, SlackSpace
 from slack_sdk.errors import SlackApiError, SlackTokenRotationError
 from slack_sdk.oauth.installation_store import Bot
 from slack_sdk.web import base_client as slack_base_client
+from slack_sdk.web.slack_response import SlackResponse
 from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -118,6 +120,8 @@ def _row(engine, team_id=TEAM_ID):
             "bot_scopes": row.bot_scopes,
             "bot_token_expires_at": row.bot_token_expires_at,
             "bot_refresh_token_encrypted": row.bot_refresh_token_encrypted,
+            "bot_refresh_error": row.bot_refresh_error,
+            "bot_refresh_blocked_at": row.bot_refresh_blocked_at,
         }
 
 
@@ -351,20 +355,39 @@ def test_decrypt_failure_leaves_row(isolated_postgres, rotator, caplog):
     assert "slack.token.decrypt_failed" in _events(caplog)
 
 
-def test_slack_error_leaves_row_and_logs_code(isolated_postgres, monkeypatch, caplog):
+def _rejection(code, status=200, ok=False):
+    response = SlackResponse(
+        client=None,
+        http_verb="POST",
+        api_url="https://slack.com/api/oauth.v2.access",
+        req_args={},
+        data={"ok": ok, "error": code},
+        headers={},
+        status_code=status,
+    )
+    return SlackApiError("oauth failed for xoxe-1-stored", response)
+
+
+@pytest.mark.parametrize("code", ["invalid_refresh_token", "app_uninstalled", "tokens_revoked"])
+def test_terminal_rejection_preserves_credentials_but_stops_reuse(isolated_postgres, monkeypatch, caplog, code):
     _seed(isolated_postgres, expires_in=timedelta(minutes=30))
     before = _row(isolated_postgres)
-    api_error = SlackApiError("oauth failed for xoxe-1-stored", {"ok": False, "error": "invalid_refresh_token"})
+    api_error = _rejection(code)
     fake = FakeRotator(error=SlackTokenRotationError(api_error))
     monkeypatch.setattr(refresh, "_rotator", lambda: fake)
 
     with pytest.raises(SlackTokenRotationError):
         refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=refresh.STORE_WINDOW_MINUTES, path="test")
 
-    assert _row(isolated_postgres) == before
+    after = _row(isolated_postgres)
+    assert after["bot_refresh_blocked_at"] is not None
+    assert after == {**before, "bot_refresh_error": code, "bot_refresh_blocked_at": after["bot_refresh_blocked_at"]}
     failed = [r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.token.refresh_failed"]
     assert len(failed) == 1
-    assert failed[0].json_fields["error_code"] == "invalid_refresh_token"
+    assert failed[0].json_fields["error_code"] == code
+    assert refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=120, path="getter") is None
+    assert refresh.load_bot(TEAM_ID) is None
+    assert fake.calls == 1
     assert failed[0].json_fields["team_id"] == TEAM_ID
     assert all(STORED_REFRESH not in r.getMessage() for r in caplog.records)
 
@@ -686,3 +709,155 @@ def test_award_waits_for_a_refresh_without_blocking_its_save(isolated_postgres):
 
     assert held.is_set()
     assert _row(isolated_postgres)["bot_token"] == NEW_TOKEN
+
+
+@pytest.mark.parametrize(
+    "code,status,ok",
+    [
+        ("invalid_refresh_token", 429, False),
+        ("tokens_revoked", 503, False),
+        ("invalid_refresh_token", 200, None),
+        ("account_inactive", 200, False),
+        ("internal_error", 200, False),
+        ("invalid_client_id", 200, False),
+    ],
+)
+def test_unconfirmed_rejection_allows_next_renewal(isolated_postgres, rotator, code, status, ok):
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    rotator.error = _rejection(code, status, ok)
+    with pytest.raises(SlackApiError):
+        refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=120, path="getter")
+    rotator.error = None
+    assert refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=120, path="getter").bot_token == NEW_TOKEN
+    assert rotator.calls == 2
+
+
+def test_reinstall_waiting_on_rejection_restores_access(isolated_postgres, rotator, monkeypatch):
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    with Session(isolated_postgres) as session:
+        row = session.scalars(select(SlackSpace)).one()
+        row.settings = {"example": True}
+        original_id = row.id
+        session.commit()
+    started = threading.Event()
+    release = threading.Event()
+
+    def reject(**kwargs):
+        started.set()
+        assert release.wait(10)
+        raise _rejection("invalid_refresh_token")
+
+    monkeypatch.setattr(rotator, "perform_bot_token_rotation", reject)
+    replacement = _offered(expires_at=_now() + timedelta(hours=12))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        renewal = pool.submit(refresh.refresh_if_needed, TEAM_ID, minutes_before_expiration=120, path="sweep")
+        assert started.wait(10)
+        install = pool.submit(refresh.save_bot_locked, replacement, team_id=TEAM_ID)
+        try:
+            deadline = time.monotonic() + 4
+            waiting = text(
+                "SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                "AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))"
+            )
+            with isolated_postgres.connect() as connection:
+                while not connection.scalar(waiting):
+                    assert time.monotonic() < deadline, "reinstall never waited for the renewal lock"
+                    time.sleep(0.02)
+        finally:
+            release.set()
+        with pytest.raises(SlackApiError):
+            renewal.result(timeout=10)
+        assert install.result(timeout=10)
+    assert refresh.load_bot(TEAM_ID).bot_token == NEW_TOKEN
+    with Session(isolated_postgres) as session:
+        row = session.get(SlackSpace, original_id)
+        assert row.settings == {"example": True}
+        assert row.bot_refresh_blocked_at is None
+        assert row.bot_refresh_error is None
+
+
+def test_rejected_or_failed_reinstall_keeps_block(isolated_postgres, rotator, monkeypatch):
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    rotator.error = _rejection("tokens_revoked")
+    with pytest.raises(SlackApiError):
+        refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=120, path="sweep")
+    before = _row(isolated_postgres)
+    assert not refresh.save_bot_locked(_offered(expires_at=_now()), team_id=TEAM_ID)
+    expiry = _now() + timedelta(hours=12)
+    assert not refresh.save_bot_locked(_offered(expires_at=expiry, refresh_token=None), team_id=TEAM_ID)
+    assert not refresh.save_bot_locked(_offered(expires_at=expiry, token=""), team_id=TEAM_ID)
+    assert not refresh.save_bot_locked(_offered(expires_at=expiry, token=STORED_TOKEN), team_id=TEAM_ID)
+    _fail_token_commits(monkeypatch, 1)
+    with pytest.raises(refresh.TokenSaveError):
+        refresh.save_bot_locked(_offered(expires_at=expiry), team_id=TEAM_ID)
+    assert _row(isolated_postgres) == before
+    assert refresh.load_bot(TEAM_ID) is None
+    with Session(isolated_postgres) as session:
+        assert session.scalars(select(SlackSpace.bot_refresh_error)).one() == "tokens_revoked"
+
+
+def test_waiting_renewal_rechecks_block_under_lock(isolated_postgres, rotator, monkeypatch):
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    rotator.error = _rejection("app_uninstalled")
+    barrier = threading.Barrier(2)
+    load = refresh.load_bot
+
+    def read_before_lock(team_id):
+        bot = load(team_id)
+        barrier.wait(timeout=10)
+        return bot
+
+    monkeypatch.setattr(refresh, "load_bot", read_before_lock)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [
+            pool.submit(refresh.refresh_if_needed, TEAM_ID, minutes_before_expiration=120, path=path)
+            for path in ("sweep", "getter")
+        ]
+    assert sum(isinstance(f.exception(), SlackApiError) for f in results) == 1
+    assert [f.result() for f in results if not f.exception()] == [None]
+    assert rotator.calls == 1
+
+
+def test_failed_block_commit_surfaces_database_failure_without_marking_row(
+    isolated_postgres, rotator, monkeypatch, caplog
+):
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    rotator.error = _rejection("invalid_refresh_token")
+    commit = Session.commit
+
+    def fail_block(session):
+        if any(isinstance(row, SlackSpace) and row.bot_refresh_blocked_at for row in session.dirty):
+            raise OperationalError("COMMIT", {}, Exception("connection dropped"))
+        commit(session)
+
+    monkeypatch.setattr(Session, "commit", fail_block)
+    with pytest.raises(refresh.TokenSaveError) as error:
+        refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=120, path="sweep")
+    assert "slack.token.refresh_blocked" not in _events(caplog)
+    assert error.value.__context__ is None
+    assert refresh.load_bot(TEAM_ID).bot_token == STORED_TOKEN
+    rotator.error = None
+    assert refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=120, path="sweep").bot_token == NEW_TOKEN
+
+
+def test_save_retry_respects_newer_block(isolated_postgres, rotator, monkeypatch, caplog):
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    caplog.set_level(logging.INFO)
+    real_save = refresh.save_bot_locked
+
+    def save_after_rejection(bot, **kwargs):
+        rotator.error = _rejection("tokens_revoked")
+        with pytest.raises(SlackApiError):
+            refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=120, path="sweep")
+        return real_save(bot, **kwargs)
+
+    _fail_token_commits(monkeypatch, failures=1)
+    monkeypatch.setattr(refresh, "save_bot_locked", save_after_rejection)
+    with pytest.raises(refresh.TokenSaveError):
+        refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=120, path="store")
+    assert _lost_rotations(caplog) == [{"event": "slack.token.rotation_lost", "team_id": TEAM_ID, "path": "store"}]
+    row = _row(isolated_postgres)
+    assert row["bot_token"] == STORED_TOKEN
+    assert row["bot_refresh_error"] == "tokens_revoked"
+    assert refresh.load_bot(TEAM_ID) is None
+    assert "slack.token.refreshed" not in _events(caplog)

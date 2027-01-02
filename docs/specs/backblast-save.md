@@ -124,7 +124,30 @@ rules.
   [the other-regions spec](slack-calendar-home-other-regions.md) makes those in
   the title, untaggable PAX, FNGs and moleskine plain text when the Q wrote it
   from another region's Slack.
-- **AC-11 — Slack, leaders from outside the workspace:** GIVEN a workout whose
+- **AC-11 — Slack, Missing Backblasts list:** GIVEN the Missing Backblasts list,
+  WHEN a member opens it, THEN each workout offers only the actions the role
+  rules allow them, and a workout with none has no menu. WHEN they tap Edit Backblast
+  or Remove from List after losing the right to it, THEN nothing changes and the
+  list redraws with the reason. WHEN someone who is neither a region admin nor a
+  Site Q taps Edit Backblast on a workout whose backblast was saved since the
+  list was drawn, THEN no form opens: they are told to use the edit button in
+  the post, or that one is already saved when it has no post. The form they get
+  otherwise offers "Save and send later" only to the workout's Q and Co-Qs, who
+  can reopen a draft from their past Qs, and not to them either once the workout
+  was dismissed as already posted, which hides it there.
+- **AC-12 — Slack, already posted or saved:** GIVEN a form opened in the event's
+  own region for a workout with no saved backblast, WHEN someone else's
+  backblast is saved, posted or not, before the form is submitted, THEN nothing
+  is posted or saved, the submitter is told why and gets the moleskine they
+  wrote in a direct message. WHEN a form opened on a saved, unposted backblast
+  is submitted after that backblast was posted, THEN the same happens. AC-13i of
+  [the other-regions spec](slack-calendar-home-other-regions.md) says when a
+  form opened from another region's Slack is refused.
+- **AC-13 — Slack, reminders:** GIVEN the Missing Backblasts list, WHEN someone
+  taps Notify Q or Notify Site Q and the backblast is already saved, posted or
+  not, or the event is closed, was canceled, was removed from the list or is no
+  longer in the region, THEN nobody is reminded and they are told why.
+- **AC-14 — Slack, leaders from outside the workspace:** GIVEN a workout whose
   Q or a Co-Q has no account in its region's Slack, WHEN its backblast form
   opens in that Slack, THEN "PAX not in this Slack space" lists them with their
   role, and WHEN the form is submitted with them still listed, THEN they keep
@@ -133,9 +156,9 @@ rules.
   and searched for again is a PAX. Someone listed there whose account in that
   Slack is also picked is saved and counted once, and being listed doesn't add
   their name to the Q line or the PAX line a second time. They get the higher of
-  their listed and picked roles, except that a listed Q replaced under AC-12
+  their listed and picked roles, except that a listed Q replaced under AC-15
   gets the role they were picked for.
-- **AC-12 — Slack, choosing the Q:** GIVEN a Q listed as in AC-11, WHEN the form
+- **AC-15 — Slack, choosing the Q:** GIVEN a Q listed as in AC-14, WHEN the form
   opens, THEN "The Q" and "The PAX" may be left empty. WHEN someone is picked as
   the Q, THEN they replace the listed Q, who is saved as a PAX. WHEN no one is
   picked and the Q is no longer listed, THEN the form stays open with an error
@@ -149,11 +172,14 @@ Slack app calls as itself with its API key; who among Slack users may post or
 edit a backblast stays in the Slack app, as
 [ADR 0006](../adr/0006-first-party-app-acts-for-a-user.md) describes.
 
-| Action                    | Allowed                                                                                                              | Explicitly denied                                   |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Save a backblast          | Editors of the event's org or an ancestor (the Slack app's key in its regions)                                       | Editors of other orgs; callers without editor roles |
-| Move the event to an org  | Editors of both the current and the destination org                                                                  | Editors of only one of them                         |
-| Edit a backblast in Slack | When the region locks editing: the Q, Co-Qs, the original poster, region admins and Site Qs. When it doesn't: anyone | When the region locks editing: everyone else        |
+| Action                                                                                 | Allowed                                                                                                              | Explicitly denied                                                          |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Save a backblast                                                                       | Editors of the event's org or an ancestor (the Slack app's key in its regions)                                       | Editors of other orgs; callers without editor roles                        |
+| Move the event to an org                                                               | Editors of both the current and the destination org                                                                  | Editors of only one of them                                                |
+| Edit a backblast in Slack                                                              | When the region locks editing: the Q, Co-Qs, the original poster, region admins and Site Qs. When it doesn't: anyone | When the region locks editing: everyone else                               |
+| Open the Missing Backblasts list in Slack, and remind a workout's Q or Site Q from it  | Anyone in the region's Slack workspace with an F3 user                                                               | Slack users with no linked F3 user                                         |
+| Edit a backblast from the Missing Backblasts list                                      | Region admins and Site Qs. Anyone else only when the region doesn't lock editing and no backblast is saved yet       | When the region locks editing: everyone else, the workout's own Q included |
+| Remove a workout from the Missing Backblasts list, which hides it for the whole region | Region admins and Site Qs                                                                                            | Everyone else                                                              |
 
 ## 6. Out of scope / non-goals
 
@@ -171,7 +197,7 @@ edit a backblast stays in the Slack app, as
   attendance.
 - AC-4 with AC-7: an unscheduled backblast creates its event and the posted
   message can be edited.
-- AC-11 and AC-12: editing the text of a backblast led by someone from outside
+- AC-14 and AC-15: editing the text of a backblast led by someone from outside
   the workspace changes no one's role.
 - AC-8 and AC-9: a refused save takes the new post down, and a save with an
   unknown outcome keeps it.
@@ -189,6 +215,9 @@ edit a backblast stays in the Slack app, as
   workout), HTTP status (0 for no answer) and the cause's type.
 - `slack.backblast.unsaved_post_delete_failed` (warning): the post of a failed
   save couldn't be deleted.
+- `slack.backblast.refused_text_not_returned` (error): a submission was refused
+  and its moleskine couldn't be sent back to the writer. Carries the event id
+  and Slack's error code, never the text.
 - `slack.backblast.edit_button_update_failed` (error): an unscheduled
   backblast saved but its Edit button couldn't get the new event's id.
 - `slack.backblast.record_cross_post_failed` (error): a copy was posted in

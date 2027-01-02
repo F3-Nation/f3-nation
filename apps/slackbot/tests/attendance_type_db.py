@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
+    BackblastDismissal,
     Base,
     Event_Category,
     EventInstance,
@@ -93,8 +94,7 @@ def seed_event(
                 org_id=AO_ID,
                 start_date=start_date,
                 name=f"Event {event_id}",
-                is_active=True,
-                **event_fields,
+                **{"is_active": True, **event_fields},
             )
         )
         session.flush()
@@ -114,6 +114,13 @@ def seed_event(
             )
         session.commit()
     return event_id
+
+
+def dismiss(engine, event_id: int, kind: str) -> None:
+    """Save a missing-backblast dismissal of this kind, as the API does."""
+    with Session(engine) as session:
+        session.add(BackblastDismissal(event_instance_id=event_id, kind=kind))
+        session.commit()
 
 
 def planned_attendance(engine, event_id: int = 100) -> dict[int, Attendance_Type]:

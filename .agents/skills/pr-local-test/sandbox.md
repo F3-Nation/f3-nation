@@ -11,8 +11,14 @@ reads the results, so it needs `gh`, `jq` and `python3`, but no Docker.
 pull request's files are never checked out, and `prt.sh` isn't used, so skip every step that
 calls it.
 
-1. **Before anything else.** Run the write pre-flight from Phase 0; without write access GitHub won't
-   start the workflow, so a failure ends the run. `python3` is needed, Docker isn't. The pull
+1. **Before anything else.** Check that the signed-in account (`gh api user --jq .login`) is named in
+   `.github/CODEOWNERS` on `main`
+   (`git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main`, then
+   `git show refs/remotes/origin/main:.github/CODEOWNERS`). GitHub refuses a run anyone else starts, so
+   stop if it isn't: offer a test on this computer if the pull request is the user's own and its
+   branch is in this repository or their own fork, and otherwise say that a codeowner has to test it.
+   Run the write pre-flight from Phase 0; without write access GitHub won't start the workflow, so a
+   failure ends the run. `python3` is needed, Docker isn't. The pull
    request must be open and belong to this repository: the private fork of a security advisory
    can't be tested here, because everything a run does is public. Then claim it as `pr-review-inline`'s
    [Step 1](../pr-review-inline/SKILL.md#step-1--resolve-the-target-pr-and-capture-the-head-sha)
@@ -99,8 +105,8 @@ bash "$S" results <run-id> <pr> <full sha> <new folder>
     check needed the key.
 - `--browsers "chromium webkit"` adds Safari's engine.
 - `--at-base` seeds the database before the pull request's changes, then applies its migrations.
-- One commit gets three runs, counting reruns and other pull requests at that commit, and GitHub
-  stops any more. After that, report the remaining checks as not tested. To repeat a run, use
+- One commit gets three runs, counting reruns and other pull requests at that commit but not runs
+  refused before the test, and GitHub stops any more. After that, report the remaining checks as not tested. To repeat a run, use
   "Re-run all jobs": "Re-run failed jobs" skips the test.
 - Everything the workflow is sent and everything it saves is public. Use invented data, and never
   test or describe a suspected security hole there: follow [`SECURITY.md`](../../../SECURITY.md).
@@ -196,14 +202,18 @@ refuses everything else, and any run that didn't use the workflow on `main` at t
 
 ## What keeps this safe
 
-The pull request can take over the machine, so nothing there is worth taking. `sandbox.test.sh`
-fails when the workflow loses one of these:
+The pull request can take over the machine, so nothing there is worth taking. A rerun uses the
+workflow as it was when the run started, so changing a rule here doesn't change it for older runs,
+which GitHub lets people rerun for 30 days. `sandbox.test.sh` fails when the workflow loses one of
+these:
 
 - **No secret except the Maps test key.** PR code can read that key, so treat it as public: it
   belongs to its own Google Cloud project, and Google refuses requests past its daily caps. Set
   those caps before saving the key as `MAPS_TEST_KEY` in the `pr-sandbox-test` environment, which
   only workflows on `main` can use. Never put a developer's, preview or production key there.
 - **Read-only tokens**, given only to steps that run before any PR code.
+- **Only codeowners' runs**, checked before the test starts. The three runs and the Maps test key's
+  daily caps are shared, so only a codeowner can start a test that uses them.
 - **A limit of three runs for each commit**, checked before the test starts.
 - **`cache-mode: none`**, because trusted builds restore from `main`'s cache.
 - **The workflow on `main`**, so a pull request can't change its own test.

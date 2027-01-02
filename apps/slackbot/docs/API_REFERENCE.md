@@ -118,9 +118,25 @@ The scheduled home-region job calls `POST /v1/user/home-region/backfill` with
 no acting user. The bot's key needs `entities.manage` on F3 Nation. See
 [Home-region backfill](../../../docs/specs/home-region-backfill.md).
 
+The bot finds or creates F3 users with `POST /v1/user/find-or-create` and its
+`/bulk` form, with no acting user, even when a member submits `/fng`: the person
+being created isn't the caller. The key needs `entities.manage` on F3 Nation.
+The API never changes a user who already exists. Outside production the bot
+sends a staging sink address, because the API stores whatever email it is given.
+See [Finding or creating users by email](../../../docs/specs/user-find-or-create.md).
+
 The FNG reminder and home-region nudge jobs call `/v1/reminder/…` with no acting
 user. The bot's key needs `entities.manage` on F3 Nation. See
 [Reminder preferences and deliveries](../../../docs/specs/reminders.md).
+
+"Already Posted" on a backblast reminder and "Remove from List" on the Missing
+Backblasts list call `POST /v1/event-instance/id/{id}/backblast-dismissal`, also
+with no acting user. The bot's key needs `entities.manage` on F3 Nation. Neither
+requires the workout to be active. Before "Remove from List" saves, the bot
+checks again that the person is a region admin or Site Q and that the workout is
+in the workspace's region. "Already Posted" sends the id from its button
+unchecked, since only the person reminded gets that button. See
+[Missing-backblast dismissals](../../../docs/specs/missing-backblast-dismissals.md).
 
 ### Event instance dates, event types and event tag
 
@@ -152,6 +168,15 @@ one, it also sends the original value, including when the date was blank.
 The API checks that value while holding the event row lock. If the dates
 differ, reopen the series to review the current date instead of retrying
 the stale edit. See [workout end dates](../../../docs/specs/admin-workout-end-dates.md).
+
+### Region settings
+
+Edit Region saves through `PATCH /v1/org/region/{id}` as the submitting member,
+in one call for the details and the admin list. The endpoint refuses the bot's
+key acting as itself. `admins.managedUserIds` lists the region's admins with a
+Slack account in the workspace, read when the form is submitted, plus the
+members chosen. The API leaves every other admin alone. See
+[Region settings in Slack](../../../docs/specs/slack-region-settings.md).
 
 ### AOs
 

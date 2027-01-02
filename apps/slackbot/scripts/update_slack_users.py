@@ -10,8 +10,15 @@ from f3_data_models.utils import DbManager, get_session
 from slack_sdk.errors import SlackApiError
 
 from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities.constants import is_production_deployment
-from utilities.helper_functions import create_user, is_deactivated_slack_user, safe_get, slack_identity_error_context
+from utilities.helper_functions import (
+    create_user,
+    is_deactivated_slack_user,
+    log_error_event,
+    safe_get,
+    slack_identity_error_context,
+)
 from utilities.slack_tokens.client import slack_client_for_team
 
 # The most users the API accepts in one backfill call.
@@ -19,16 +26,21 @@ HOME_REGION_BATCH_SIZE = 500
 # The most fallback regions the API accepts for one user.
 HOME_REGION_MAX_FALLBACKS = 20
 HOME_REGION_TIMEOUT_SECONDS = 60
+# Failures in a row that count as an outage. Each can cost a full request timeout.
+MAX_CONSECUTIVE_API_FAILURES = 3
 
 
 def _log_sync_failure(team_id: str, error: Exception) -> None:
     """Log the exception type only: exception text can embed request data."""
     error_type = type(error).__name__
+    fields = {"event": "slack.identity.sync_failed", "team_id": team_id, "error_type": error_type}
+    if isinstance(error, F3ApiError):
+        fields["status"] = str(error.status_code)
     logging.getLogger(__name__).error(
         "slack.identity.sync_failed team_id=%s error_type=%s",
         team_id,
         error_type,
-        extra={"json_fields": {"event": "slack.identity.sync_failed", "team_id": team_id, "error_type": error_type}},
+        extra={"json_fields": fields},
     )
 
 
@@ -37,7 +49,9 @@ def update_slack_users(force=False):
     Update Slack users in the database with their latest information from Slack.
 
     A workspace that fails is logged and skipped so the rest still sync. A ``SlackApiError`` is
-    only logged, so a revoked or misconfigured workspace doesn't fail every run. Any other error
+    only logged, so a revoked or misconfigured workspace doesn't fail every run. A member the API
+    couldn't save because of a passing conflict is logged and left for the next run. So is one whose
+    call timed out or hit a server error, but that workspace counts as failed. Any other error
     is counted, and after the loop a ``RuntimeError`` reports how many workspaces failed, so the
     run is recorded as failed.
     """
@@ -75,6 +89,7 @@ def update_slack_users(force=False):
                 users.extend(response["members"])
 
             created = 0
+            api_failures = consecutive_api_failures = 0
             for user in users:
                 if user["is_bot"] or user["id"] == "USLACKBOT":
                     continue  # Skip bots and the Slackbot
@@ -85,7 +100,29 @@ def update_slack_users(force=False):
                 slack_user = slack_user_dict.get(pair)
                 if not safe_get(slack_user, "user_id"):
                     is_new_identity = slack_user is None
-                    slack_user = create_user(user, region_org_record.org_id, team_id=slack_space.team_id)
+                    try:
+                        slack_user = create_user(user, region_org_record.org_id, team_id=slack_space.team_id)
+                    except F3ApiError as error:
+                        if error.status_code != 409:
+                            if error.refused:
+                                raise  # a bad key or a rate limit would repeat for every member
+                            api_failures += 1
+                            consecutive_api_failures += 1
+                            if consecutive_api_failures == MAX_CONSECUTIVE_API_FAILURES:
+                                raise
+                        else:
+                            consecutive_api_failures = 0
+                        log_error_event(
+                            logging.getLogger(__name__),
+                            "slack.identity.member_skipped",
+                            error,
+                            team_id=slack_space.team_id,
+                            slack_user_id=user["id"],
+                            status=str(error.status_code),
+                        )
+                        continue
+                    if slack_user.user_id is not None:  # None: no email, so no call, or the API refused it
+                        consecutive_api_failures = 0
                     slack_user_dict[pair] = slack_user
                     if is_new_identity or slack_user.user_id is not None:
                         created += 1
@@ -111,6 +148,8 @@ def update_slack_users(force=False):
                 created,
                 extra={"json_fields": {"event": "slack.identity.sync_summary", "team_id": team_id, "created": created}},
             )
+            if api_failures:
+                failed_team_ids.append(slack_space.team_id)
 
         except SlackApiError as error:
             context = slack_identity_error_context(slack_space.team_id, error)

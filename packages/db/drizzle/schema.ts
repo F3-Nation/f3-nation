@@ -180,6 +180,37 @@ export const eventInstances = pgTable(
   ],
 );
 
+/**
+ * One way a workout's missing backblast is no longer chased. `already_posted`: its Q said the backblast was already
+ * posted, so scheduled reminders stop. `removed_from_list`: it was taken off the region's Missing Backblasts list. A
+ * workout can have both, and neither implies the other.
+ */
+export const backblastDismissals = pgTable(
+  "backblast_dismissals",
+  {
+    eventInstanceId: integer("event_instance_id").notNull(),
+    kind: text({ enum: ["already_posted", "removed_from_list"] }).notNull(),
+    created: timestamp({ mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "backblast_dismissals_pkey",
+      columns: [table.eventInstanceId, table.kind],
+    }),
+    foreignKey({
+      columns: [table.eventInstanceId],
+      foreignColumns: [eventInstances.id],
+      name: "backblast_dismissals_event_instance_id_fkey",
+    }).onDelete("cascade"),
+    check(
+      "backblast_dismissals_kind_check",
+      sql`${table.kind} IN ('already_posted', 'removed_from_list')`,
+    ),
+  ],
+);
+
 export const permissions = pgTable("permissions", {
   id: serial().primaryKey().notNull(),
   name: varchar().notNull(),
@@ -206,6 +237,11 @@ export const slackSpaces = pgTable(
       withTimezone: true,
       mode: "string",
     }),
+    botRefreshBlockedAt: timestamp("bot_refresh_blocked_at", {
+      withTimezone: true,
+      mode: "string",
+    }),
+    botRefreshError: varchar("bot_refresh_error"),
     botRefreshTokenEncrypted: text("bot_refresh_token_encrypted"),
     settings: jsonb().$type<SlackSpacesMeta>(),
     created: timestamp({ mode: "string" })

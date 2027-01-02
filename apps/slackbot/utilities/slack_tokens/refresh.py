@@ -52,7 +52,11 @@ class TokenSaveError(Exception):
 
 
 class TokenChanged(Exception):
-    """The row's token no longer matches the one the caller read; nothing was written."""
+    """The expected credential was replaced, removed or blocked; nothing was written."""
+
+
+class _TokenBlocked(TokenChanged):
+    """A terminal rejection blocked the same credential before a save retry."""
 
 
 # slack_sdk logs every request and response body at DEBUG; for `oauth.v2.access`
@@ -99,6 +103,17 @@ def _rotator() -> TokenRotator:
 
 def _log(level: int, event: str, team_id: str, **fields) -> None:
     logger.log(level, event, extra={"json_fields": {"event": event, "team_id": team_id, **fields}})
+
+
+def _terminal_refresh_error(error: Exception) -> Optional[str]:
+    api_error = error.api_error if isinstance(error, SlackTokenRotationError) else error
+    if not isinstance(api_error, SlackApiError):
+        return None
+    response = api_error.response
+    if getattr(response, "status_code", None) != 200 or response.get("ok") is not False:
+        return None
+    code = response.get("error")
+    return code if code in ("invalid_refresh_token", "app_uninstalled", "tokens_revoked") else None
 
 
 def _error_fields(error: Exception) -> dict:
@@ -209,8 +224,15 @@ def locked_row(team_id: str) -> Iterator[Optional[SlackSpace]]:
         yield row
 
 
-def _guard_allows(row: SlackSpace, bot: Bot) -> bool:
-    """A null stored expiry never blocks; a rotating token is replaced only by one expiring no earlier."""
+def _guard_allows(row: SlackSpace, bot: Bot, *, oauth_install: bool = False) -> bool:
+    """Protect blocked credentials and never move a rotating token's expiry backwards."""
+    if row.bot_refresh_blocked_at is not None:
+        if not bot.bot_token or bot.bot_token == row.bot_token:
+            return False
+        if row.bot_token is None and not oauth_install:
+            return False
+        if not bot.bot_refresh_token and not (oauth_install and bot.bot_token_expires_at is None):
+            return False
     stored = _to_epoch(row.bot_token_expires_at)
     if stored is None:
         return True
@@ -219,6 +241,8 @@ def _guard_allows(row: SlackSpace, bot: Bot) -> bool:
 
 def _write(row: SlackSpace, bot: Bot) -> None:
     row.bot_token = bot.bot_token
+    row.bot_refresh_error = None
+    row.bot_refresh_blocked_at = None
     # Keep stored IDs and scopes when the offered bot lacks them, as one rebuilt from a row that never stored them does.
     if bot.bot_id:
         row.bot_id = bot.bot_id
@@ -283,23 +307,27 @@ def save_bot_locked(
     team_id: str,
     workspace_name: Optional[str] = None,
     expected_token: object = _ANY_TOKEN,
+    oauth_install: bool = False,
 ) -> bool:
     """Write the bot's token fields under the workspace lock, creating the row if needed.
 
     Returns False without writing when the save guard rejects the token.
     With `expected_token` (a token string),
-    raises `TokenChanged` without writing if the row no longer holds it.
+    raises `TokenChanged` without writing if the row no longer holds it or is blocked.
     Raises `TokenSaveError` if the database rejects the write or its commit.
     `workspace_name` is written only when the row is created.
     """
     with _locked(team_id) as (session, row):
-        if expected_token is not _ANY_TOKEN and (row.bot_token if row is not None else None) != expected_token:
-            raise TokenChanged(team_id)
+        if expected_token is not _ANY_TOKEN:
+            if row is None or row.bot_token != expected_token:
+                raise TokenChanged(team_id)
+            if row.bot_refresh_blocked_at is not None:
+                raise _TokenBlocked(team_id)
         if row is None:
             new_row = SlackSpace(team_id=team_id, workspace_name=workspace_name)
             session.add(new_row)
             row = new_row
-        elif not _guard_allows(row, bot):
+        elif not _guard_allows(row, bot, oauth_install=oauth_install):
             return False
         _write(row, bot)
         # Commit here, not when `_locked` exits, so a failed commit is sanitized and logged too.
@@ -308,10 +336,10 @@ def save_bot_locked(
 
 
 def load_bot(team_id: str) -> Optional[Bot]:
-    """Read the stored token without locking, refreshing or decrypting."""
+    """Read an unblocked token without locking, refreshing or decrypting."""
     with session_scope() as session:
         row = session.scalars(select(SlackSpace).where(SlackSpace.team_id == team_id)).one_or_none()
-        if row is None or not row.bot_token:
+        if row is None or not row.bot_token or row.bot_refresh_blocked_at is not None:
             return None
         return _bot_from_row(row)
 
@@ -331,10 +359,13 @@ def refresh_if_needed(team_id: str, *, minutes_before_expiration: int, path: str
     process that waited on the lock sees the token the other one saved and
     doesn't call Slack again.
 
-    Slack revokes the stored tokens when it issues new ones, so a failed save
-    of the new ones is retried in fresh transactions (`_save_rotated`). Raises
-    `TokenSaveError` if every save fails, after logging
-    `slack.token.rotation_lost`.
+    Return None if the token is missing or blocked. A terminal rejection
+    commits the block before propagating Slack's error. A failed block write
+    raises TokenSaveError without reporting a lost rotation.
+
+    Slack revokes the stored credentials when it issues new ones. If saving
+    them fails, retry in fresh transactions. Keep a concurrent replacement;
+    if the rotation is lost, log `slack.token.rotation_lost` and raise TokenSaveError.
     """
     unlocked = load_bot(team_id)
     if unlocked is None or not _due(unlocked, minutes_before_expiration):
@@ -342,7 +373,7 @@ def refresh_if_needed(team_id: str, *, minutes_before_expiration: int, path: str
     unsaved: Optional[Tuple[Bot, str]] = None
     try:
         with _locked(team_id) as (session, row):
-            if row is None or not row.bot_token:
+            if row is None or not row.bot_token or row.bot_refresh_blocked_at is not None:
                 return None
             stored = _bot_from_row(row)
             if not _due(stored, minutes_before_expiration):
@@ -359,13 +390,24 @@ def refresh_if_needed(team_id: str, *, minutes_before_expiration: int, path: str
 
             rotating = _bot_from_row(row)
             rotating.bot_refresh_token = refresh_token
+            rejection = None
             try:
                 rotated = _rotator().perform_bot_token_rotation(
                     bot=rotating, minutes_before_expiration=minutes_before_expiration
                 )
             except Exception as e:
+                code = _terminal_refresh_error(e)
                 log_refresh_failure(team_id, e, path=path)
-                raise
+                if code is None:
+                    raise
+                row.bot_refresh_blocked_at = datetime.now(timezone.utc)
+                row.bot_refresh_error = code
+                rejection = e
+            if rejection is not None:
+                # Commit under the lock, outside the handler so a save error cannot chain Slack's response.
+                _flush(session, team_id, path, commit=True)
+                _log(logging.ERROR, "slack.token.refresh_blocked", team_id, path=path, error_code=code)
+                raise rejection
             if rotated is None:
                 return stored
             if rotated.bot_refresh_token is None:
@@ -397,7 +439,7 @@ def refresh_if_needed(team_id: str, *, minutes_before_expiration: int, path: str
 def _save_rotated(team_id: str, rotated: Bot, old_token: str, *, path: str) -> Optional[Bot]:
     """Retry saving tokens Slack issued whose first save failed, each in a fresh transaction.
 
-    Saves only while the row still holds `old_token`; if another process has
+    Saves only while the row is unblocked and holds `old_token`; if another process has
     saved since, its token is kept. If every retry fails, logs
     `slack.token.rotation_lost`: the stored tokens are revoked, so the
     workspace needs a reinstall. Raises `TokenSaveError` then.
@@ -405,6 +447,9 @@ def _save_rotated(team_id: str, rotated: Bot, old_token: str, *, path: str) -> O
     for _ in range(ROTATED_SAVE_RETRIES):
         try:
             saved = save_bot_locked(rotated, team_id=team_id, expected_token=old_token)
+        except _TokenBlocked:
+            # No replacement was stored, so report the lost rotation without retrying the blocked token.
+            break
         except TokenChanged:
             return load_bot(team_id)
         except (TokenSaveError, TokenLockTimeout) as e:

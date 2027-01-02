@@ -2081,6 +2081,916 @@
         }
       }
     },
+    "/v1/account-merge/admin-direct-merge": {
+      "post": {
+        "description": "Moves attendance, roles, positions, achievements, expansion requests and API keys from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while a Slack profile is linked to an old account or uses its email, while an old account has an open merge request, or while another open request has proven one of the emails. Requires a signed-in F3 Nation admin; API keys are refused. Committing needs an Authorization header, so that another site can't use the caller's session cookie. When a valid session cookie is sent too, the merge is recorded as the cookie's user.",
+        "operationId": "accountMerge.adminDirectMerge",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "commit": {
+                    "default": false,
+                    "description": "False returns the summary and changes nothing. True merges, which can't be undone.",
+                    "type": "boolean"
+                  },
+                  "keptEmail": {
+                    "description": "Email of the account to keep.",
+                    "maxLength": 320,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "oldEmails": {
+                    "description": "Emails of the accounts to merge into the kept one and delete, 1 to 5.",
+                    "items": {
+                      "maxLength": 320,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 5,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "reason": {
+                    "description": "Why this merge is done by an admin. Stored with it.",
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "keptEmail",
+                  "oldEmails",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "committed": {
+                      "description": "Whether the merge was carried out.",
+                      "type": "boolean"
+                    },
+                    "summary": {
+                      "description": "What the merge does, or did when committed is true.",
+                      "properties": {
+                        "achievements": {
+                          "description": "Achievements awarded.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "apiKeys": {
+                          "description": "API keys owned. They always move.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "attendance": {
+                          "description": "Attendance records per outcome.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Duplicates for a workout that is already covered. Their credit is not lost.",
+                              "properties": {
+                                "attended": {
+                                  "description": "Attendance records for past workouts.",
+                                  "type": "number"
+                                },
+                                "coQ": {
+                                  "description": "How many of the records are as Co-Q.",
+                                  "type": "number"
+                                },
+                                "planned": {
+                                  "description": "Planned (pre-workout sign-up) records.",
+                                  "type": "number"
+                                },
+                                "q": {
+                                  "description": "How many of the records are as Q.",
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "attended",
+                                "planned",
+                                "q",
+                                "coQ"
+                              ],
+                              "type": "object"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, before any credit is copied.",
+                              "properties": {
+                                "attended": {
+                                  "description": "Attendance records for past workouts.",
+                                  "type": "number"
+                                },
+                                "coQ": {
+                                  "description": "How many of the records are as Co-Q.",
+                                  "type": "number"
+                                },
+                                "planned": {
+                                  "description": "Planned (pre-workout sign-up) records.",
+                                  "type": "number"
+                                },
+                                "q": {
+                                  "description": "How many of the records are as Q.",
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "attended",
+                                "planned",
+                                "q",
+                                "coQ"
+                              ],
+                              "type": "object"
+                            },
+                            "moving": {
+                              "description": "Moves to the kept account.",
+                              "properties": {
+                                "attended": {
+                                  "description": "Attendance records for past workouts.",
+                                  "type": "number"
+                                },
+                                "coQ": {
+                                  "description": "How many of the records are as Co-Q.",
+                                  "type": "number"
+                                },
+                                "planned": {
+                                  "description": "Planned (pre-workout sign-up) records.",
+                                  "type": "number"
+                                },
+                                "q": {
+                                  "description": "How many of the records are as Q.",
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "attended",
+                                "planned",
+                                "q",
+                                "coQ"
+                              ],
+                              "type": "object"
+                            },
+                            "upgraded": {
+                              "description": "Records on the kept account that get higher Q or Co-Q credit from a duplicate.",
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted",
+                            "upgraded"
+                          ],
+                          "type": "object"
+                        },
+                        "connections": {
+                          "description": "Sign-in accounts, sessions, OAuth codes and tokens, and Strava connections. An old account's are always deleted.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "expansionRequests": {
+                          "description": "Requests to start a new region.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "keptAccount": {
+                          "description": "The account that stays.",
+                          "properties": {
+                            "email": {
+                              "description": "The account's email.",
+                              "type": "string"
+                            },
+                            "f3Name": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "F3 name, or null if unset."
+                            },
+                            "userId": {
+                              "description": "F3 user ID.",
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "userId",
+                            "email",
+                            "f3Name"
+                          ],
+                          "type": "object"
+                        },
+                        "oldAccounts": {
+                          "description": "The accounts that are merged in and then deleted.",
+                          "items": {
+                            "properties": {
+                              "email": {
+                                "description": "The account's email.",
+                                "type": "string"
+                              },
+                              "f3Name": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "F3 name, or null if unset."
+                              },
+                              "lostProfileFields": {
+                                "description": "Profile fields set on this account and empty on the kept one. They are not copied, so their values are lost.",
+                                "items": {
+                                  "enum": [
+                                    "f3Name",
+                                    "firstName",
+                                    "lastName",
+                                    "phone",
+                                    "homeRegionId",
+                                    "avatarUrl",
+                                    "emergencyContact",
+                                    "emergencyPhone",
+                                    "emergencyNotes",
+                                    "start_date_override",
+                                    "brought_by",
+                                    "battle_buddy",
+                                    "f3_name_origin",
+                                    "my_f3_why"
+                                  ],
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "userId": {
+                                "description": "F3 user ID.",
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "userId",
+                              "email",
+                              "f3Name",
+                              "lostProfileFields"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "positions": {
+                          "description": "Positions held in orgs.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "roles": {
+                          "description": "Roles on regions, AOs and other orgs.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "slackIdentities": {
+                          "description": "Slack accounts linked to the user. They always move.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "keptAccount",
+                        "oldAccounts",
+                        "attendance",
+                        "roles",
+                        "positions",
+                        "achievements",
+                        "expansionRequests",
+                        "apiKeys",
+                        "slackIdentities",
+                        "connections"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "committed",
+                    "summary"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Preview or run an account merge",
+        "tags": [
+          "account-merge"
+        ]
+      }
+    },
     "/v1/achievement": {
       "post": {
         "description": "Creates an achievement, or with id updates one: fields left out are unchanged, null clears description, imageUrl, autoCadence, autoThresholdType or autoThreshold, and {} clears autoFilters. Its org can't change. With auto-award on, the saved achievement needs a cadence, a threshold type and a threshold of at least 1. A new or changed imageUrl must be an http(s) URL\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
@@ -8005,6 +8915,90 @@
         ]
       }
     },
+    "/v1/event-instance/id/{id}/backblast-dismissal": {
+      "post": {
+        "description": "Records one way a workout's missing backblast should no longer be chased. The two kinds are separate: neither implies the other. Works for any workout, active or not. Repeating a call succeeds and keeps the first record. There is no way to undo a dismissal.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "eventInstance.dismissBackblast",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The workout to stop chasing",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "kind": {
+                    "description": "`already_posted`: the Q says the backblast was already posted, so reminders stop. `removed_from_list`: the workout is taken off its region's list of missing backblasts",
+                    "enum": [
+                      "already_posted",
+                      "removed_from_list"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "eventInstanceId": {
+                      "description": "The dismissed workout",
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "description": "`already_posted`: the Q says the backblast was already posted, so reminders stop. `removed_from_list`: the workout is taken off its region's list of missing backblasts",
+                      "enum": [
+                        "already_posted",
+                        "removed_from_list"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "eventInstanceId",
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stop chasing a workout's missing backblast",
+        "tags": [
+          "event-instance"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
     "/v1/event-instance/id/{id}/closure": {
       "post": {
         "description": "Requires editor access on the current host. Closing replaces only the closure reason in metadata. Reopening clears the exception without changing the reason.",
@@ -10732,7 +11726,7 @@
     },
     "/v1/feedback/submit": {
       "post": {
-        "description": "Creates a ticket for the F3 tech support team and returns its reference. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
+        "description": "Creates a ticket for the F3 tech support team, emails the sender a copy and returns the ticket's reference. emailSent is false when the email failed or wasn't confirmed in time, in which case it may still arrive. The ticket exists all the same. Staging refuses any sender whose address isn't one of F3's test addresses. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
         "operationId": "feedback.submit",
         "parameters": [
           {
@@ -10811,6 +11805,10 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "emailSent": {
+                      "description": "Whether the confirmation email is known to have been sent. When false, it may still arrive.",
+                      "type": "boolean"
+                    },
                     "reference": {
                       "description": "The ticket's reference, e.g. #42",
                       "type": "string"
@@ -10822,7 +11820,8 @@
                     }
                   },
                   "required": [
-                    "reference"
+                    "reference",
+                    "emailSent"
                   ],
                   "type": "object"
                 }
@@ -20260,6 +21259,312 @@
         ]
       }
     },
+    "/v1/org/region/{id}": {
+      "patch": {
+        "description": "Update a region's details and, with `admins`, who holds the admin role on it, in one transaction: either everything is saved or nothing is. Fields left out keep their stored value. An org that isn't a region, or a new admin whose account doesn't exist or isn't active, returns BAD_REQUEST. The list may end up with no admin. Requires a person: accepts calls made on behalf of a user by an API key that may act for users, and refuses a key acting as itself.\n\n**Required permissions:** Manage entities (`entities.manage`), Manage security (`security.manage`) on the org the request acts on.",
+        "operationId": "org.saveRegionDetails",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The region's organization ID",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "admins": {
+                    "description": "Changes to who holds the admin role on the region itself. Omit it to keep the list.",
+                    "properties": {
+                      "adminUserIds": {
+                        "description": "Which of managedUserIds should be admins of the region; the rest stop being admins of it",
+                        "items": {
+                          "maximum": 2147483647,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "maxItems": 1000,
+                        "type": "array"
+                      },
+                      "managedUserIds": {
+                        "description": "User IDs whose admin role this call decides. Everyone else's is left alone.",
+                        "items": {
+                          "maximum": 2147483647,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "maxItems": 1000,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "managedUserIds",
+                      "adminUserIds"
+                    ],
+                    "type": "object"
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region description. Null or blank clears it; omit it to keep it."
+                  },
+                  "email": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region email address. Null or blank clears it; omit it to keep it."
+                  },
+                  "facebook": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region Facebook link or name, as typed. Null or blank clears it; omit it to keep it."
+                  },
+                  "instagram": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region Instagram link or handle, as typed. Null or blank clears it; omit it to keep it."
+                  },
+                  "logoUrl": {
+                    "description": "URL of an already uploaded logo. Omit it to keep the logo.",
+                    "format": "uri",
+                    "type": "string"
+                  },
+                  "meta": {
+                    "additionalProperties": false,
+                    "description": "Region metadata to set. Other stored keys stay as they are, and any other key is refused.",
+                    "properties": {
+                      "region_default_pv_filters": {
+                        "description": "Query string of the region's default PAX Vault filters",
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "region_default_pv_filters"
+                    ],
+                    "type": "object"
+                  },
+                  "name": {
+                    "description": "Region name",
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "twitter": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region Twitter link or handle, as typed. Null or blank clears it; omit it to keep it."
+                  },
+                  "website": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region website, an http or https URL. Null or blank clears it; omit it to keep it."
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "adminUserIds": {
+                      "description": "Every user with the admin role on the region itself",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "org": {
+                      "description": "The region as saved",
+                      "properties": {
+                        "description": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region description"
+                        },
+                        "email": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region email"
+                        },
+                        "facebook": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region Facebook"
+                        },
+                        "id": {
+                          "description": "Organization ID",
+                          "type": "number"
+                        },
+                        "instagram": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region Instagram"
+                        },
+                        "logoUrl": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region logo URL"
+                        },
+                        "meta": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": {},
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region metadata"
+                        },
+                        "name": {
+                          "description": "Region name",
+                          "type": "string"
+                        },
+                        "twitter": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region Twitter"
+                        },
+                        "website": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region website"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "description",
+                        "website",
+                        "email",
+                        "twitter",
+                        "facebook",
+                        "instagram",
+                        "logoUrl",
+                        "meta"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "org",
+                    "adminUserIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Save region details and admins",
+        "tags": [
+          "org"
+        ],
+        "x-required-permissions": [
+          "entities.manage",
+          "security.manage"
+        ]
+      }
+    },
     "/v1/ping": {
       "get": {
         "description": "Check if the API is alive and responding. No authentication required. Useful for monitoring and testing connectivity.",
@@ -29245,6 +30550,322 @@
         "summary": "Search users by F3 name",
         "tags": [
           "user"
+        ]
+      }
+    },
+    "/v1/user/find-or-create": {
+      "post": {
+        "description": "Return the user with this email, creating them from the other fields if there is none. An existing user is never changed. Concurrent calls for one email create one user. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. Creating a user with an email merged into another account returns BAD_REQUEST, unless the email was released for reuse. CONFLICT means another change got in the way and the call can be repeated. The permission is checked on F3 Nation.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "user.findOrCreate",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "avatarUrl": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Profile picture URL"
+                  },
+                  "email": {
+                    "description": "Email that identifies the user, compared without letter case",
+                    "type": "string"
+                  },
+                  "f3Name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "F3 name"
+                  },
+                  "firstName": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "First name"
+                  },
+                  "homeRegionId": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Home region org ID. Stored only if it is an active region with active ancestors."
+                  },
+                  "lastName": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Last name"
+                  },
+                  "meta": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": {},
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "User metadata. Top-level strava_* keys are rejected with BAD_REQUEST."
+                  },
+                  "phone": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Phone number"
+                  }
+                },
+                "required": [
+                  "email"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "created": {
+                      "description": "True if this entry created the user, false if they existed",
+                      "type": "boolean"
+                    },
+                    "userId": {
+                      "description": "F3 user ID",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "userId",
+                    "created"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Find or create a user by email",
+        "tags": [
+          "user"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/user/find-or-create/bulk": {
+      "post": {
+        "description": "Return the user with each email, creating those that don't exist from their other fields. Existing users are never changed. All of a request's new users are saved together or not at all. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. Creating a user with an email merged into another account returns BAD_REQUEST, unless the email was released for reuse. CONFLICT means another change got in the way and the call can be repeated. More than 500 users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "user.findOrCreateMany",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "users": {
+                    "description": "Users to find or create, at most 500. If an email is listed more than once, its first entry supplies the details.",
+                    "items": {
+                      "properties": {
+                        "avatarUrl": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Profile picture URL"
+                        },
+                        "email": {
+                          "description": "Email that identifies the user, compared without letter case",
+                          "type": "string"
+                        },
+                        "f3Name": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "F3 name"
+                        },
+                        "firstName": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "First name"
+                        },
+                        "homeRegionId": {
+                          "anyOf": [
+                            {
+                              "maximum": 2147483647,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Home region org ID. Stored only if it is an active region with active ancestors."
+                        },
+                        "lastName": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Last name"
+                        },
+                        "meta": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": {},
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "User metadata. Top-level strava_* keys are rejected with BAD_REQUEST."
+                        },
+                        "phone": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Phone number"
+                        }
+                      },
+                      "required": [
+                        "email"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "users"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "users": {
+                      "description": "One result per submitted user, in the same order",
+                      "items": {
+                        "properties": {
+                          "created": {
+                            "description": "True if this entry created the user, false if they existed",
+                            "type": "boolean"
+                          },
+                          "userId": {
+                            "description": "F3 user ID",
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "userId",
+                          "created"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "users"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Find or create users by email",
+        "tags": [
+          "user"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
         ]
       }
     },

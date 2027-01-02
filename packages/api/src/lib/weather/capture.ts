@@ -164,12 +164,12 @@ function dateOf(wallClockMs: number): string {
 
 /**
  * The event's local date and `HHMM` start as a wall-clock time held in UTC
- * fields, or null when either is invalid. The time accepts one-digit hours and
- * minutes ("530" is 05:30), so a stored start time without zero-padding still parses.
+ * fields, or null when either is invalid. The time accepts one-digit hours
+ * ("530" is 05:30, "130" is 01:30), so a stored start time without zero-padding still parses.
  */
 function parseLocalStart(startDate: string, startTime: string): number | null {
   const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startDate);
-  const time = /^(2[0-3]|[01]\d|\d)([0-5]\d|\d)$/.exec(startTime);
+  const time = /^(2[0-3]|[01]\d|\d)([0-5]\d)$/.exec(startTime);
   if (!date || !time) return null;
   const [year, month, day] = [
     Number(date[1]),

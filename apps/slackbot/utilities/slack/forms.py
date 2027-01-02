@@ -1165,6 +1165,20 @@ ALREADY_POSTED_FORM = orm.BlockView(
     ]
 )
 
+ALREADY_SAVED_FORM = orm.BlockView(
+    blocks=[
+        orm.SectionBlock(
+            label="Someone already saved a backblast for this workout.",
+            action=actions.ALREADY_POSTED,
+        ),
+        orm.ContextBlock(
+            element=orm.ContextElement(
+                initial_value="If you think this is an error, please contact your region's Weasel Shaker.",
+            ),
+        ),
+    ]
+)
+
 SUBMIT_FORM = orm.BlockView(
     blocks=[
         orm.SectionBlock(
