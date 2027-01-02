@@ -18,11 +18,17 @@ interface AssignmentsQueryInput {
 
 const mocks = vi.hoisted(() => ({
   orgs: undefined as TestOrg[] | undefined,
+  isLoadingOrgs: false,
+  isOrgsError: false,
   assignmentInputs: [] as AssignmentsQueryInput[],
 }));
 
 vi.mock("~/utils/hooks/use-fetch-all-pages", () => ({
-  useFetchAllPages: () => ({ data: mocks.orgs }),
+  useFetchAllPages: () => ({
+    data: mocks.orgs,
+    isPending: mocks.isLoadingOrgs,
+    isError: mocks.isOrgsError,
+  }),
 }));
 
 vi.mock("~/orpc/client", () => ({ client: {} }));
@@ -73,15 +79,30 @@ vi.mock("@acme/ui/virtualized-combobox", () => ({
     options,
     value,
     onSelect,
+    isLoading,
+    loadingMessage,
+    isError,
+    errorMessage,
   }: {
     options: { value: string; label: string }[];
     value?: string;
     onSelect: (value: string) => void;
+    isLoading?: boolean;
+    loadingMessage?: string;
+    isError?: boolean;
+    errorMessage?: string;
   }) => (
     <div>
       <span data-testid="org-combobox-value">
         {options.find((option) => option.value === value)?.label ?? ""}
       </span>
+      {options.length === 0 && isLoading ? (
+        <span role="status">{loadingMessage ?? "Loading..."}</span>
+      ) : options.length === 0 && isError ? (
+        <span role="alert">{errorMessage ?? "Failed to load items."}</span>
+      ) : options.length === 0 ? (
+        <span>No item found.</span>
+      ) : null}
       {options.map((option) => (
         <button
           key={option.value}
@@ -114,6 +135,8 @@ const latestAssignmentsInput = () =>
 describe("AssignmentsTable default organization", () => {
   beforeEach(() => {
     mocks.orgs = makeOrgs();
+    mocks.isLoadingOrgs = false;
+    mocks.isOrgsError = false;
     mocks.assignmentInputs = [];
   });
 
@@ -162,5 +185,28 @@ describe("AssignmentsTable default organization", () => {
     render(<AssignmentsTable />);
 
     expect(mocks.assignmentInputs).toEqual([]);
+    expect(screen.getByText("No item found.")).toBeDefined();
+  });
+
+  it("shows loading organizations state while orgs are loading", () => {
+    mocks.orgs = undefined;
+    mocks.isLoadingOrgs = true;
+    render(<AssignmentsTable />);
+
+    expect(screen.getByRole("status").textContent).toBe(
+      "Loading organizations…",
+    );
+    expect(screen.queryByText("No item found.")).toBeNull();
+  });
+
+  it("shows error state when loading orgs fails", () => {
+    mocks.orgs = undefined;
+    mocks.isOrgsError = true;
+    render(<AssignmentsTable />);
+
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Failed to load organizations.",
+    );
+    expect(screen.queryByText("No item found.")).toBeNull();
   });
 });

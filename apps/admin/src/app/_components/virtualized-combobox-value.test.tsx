@@ -551,4 +551,91 @@ describe("VirtualizedCombobox value sync", () => {
     );
     expect(screen.getByRole("combobox").textContent).toContain("Pick");
   });
+
+  it("shows loading status instead of empty message while options are loading", () => {
+    const { rerender } = render(
+      <VirtualizedCombobox
+        options={[]}
+        isLoading
+        loadingMessage="Loading organizations…"
+        searchPlaceholder="Select an organization..."
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("combobox"));
+    expect(screen.getByRole("status").textContent).toContain(
+      "Loading organizations…",
+    );
+    expect(screen.queryByText("No item found.")).toBeNull();
+
+    rerender(
+      <VirtualizedCombobox
+        options={options}
+        isLoading={false}
+        loadingMessage="Loading organizations…"
+        searchPlaceholder="Select an organization..."
+      />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("option", { name: "Alpha" })).toBeDefined();
+
+    fireEvent.change(screen.getByPlaceholderText("Select an organization..."), {
+      target: { value: "no-match" },
+    });
+    expect(screen.getByText("No item found.")).toBeDefined();
+  });
+
+  it("shows an error alert instead of empty message when loading fails", () => {
+    render(
+      <VirtualizedCombobox
+        options={[]}
+        isError
+        errorMessage="Failed to load organizations."
+        searchPlaceholder="Select an organization..."
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("combobox"));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Failed to load organizations.",
+    );
+    expect(screen.queryByText("No item found.")).toBeNull();
+  });
+
+  it("shows the empty message, not the error, when loaded options don't match the search", () => {
+    render(
+      <VirtualizedCombobox
+        options={options}
+        isError
+        errorMessage="Failed to load organizations."
+        searchPlaceholder="Select an organization..."
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.change(screen.getByPlaceholderText("Select an organization..."), {
+      target: { value: "no-match" },
+    });
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("No item found.")).toBeDefined();
+  });
+
+  it("shows a custom emptyMessage instead of the default when no options match", () => {
+    render(
+      <VirtualizedCombobox
+        options={options}
+        emptyMessage="No organizations match."
+        searchPlaceholder="Select an organization..."
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.change(screen.getByPlaceholderText("Select an organization..."), {
+      target: { value: "no-match" },
+    });
+
+    expect(screen.getByText("No organizations match.")).toBeDefined();
+    expect(screen.queryByText("No item found.")).toBeNull();
+  });
 });
