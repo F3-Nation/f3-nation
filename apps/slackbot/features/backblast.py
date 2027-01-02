@@ -93,6 +93,8 @@ SLACK_SECTION_TEXT_LIMIT = 3000
 SLACK_STATIC_SELECT_MAX_OPTIONS = 100
 # Slack's errors for a message whose blocks it won't accept; the message can still be sent as text.
 SLACK_BLOCK_REJECTION_ERRORS = {"invalid_blocks", "msg_blocks_too_long", "msg_too_long"}
+# Slack can return these after it has already posted the message.
+SLACK_UNCONFIRMED_ERRORS = {"fatal_error", "internal_error", "request_timeout", "service_unavailable"}
 SLACK_TEXT_FALLBACK_MAX_CHARS = 4000
 
 
@@ -456,6 +458,7 @@ def handle_missing_backblasts_overflow(
     action = safe_get(body, "actions", 0, "selected_option", "value")
     view_id = safe_get(body, "view", "id")
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
+    notice = None
 
     if action in ("Edit Backblast", "Remove from List"):
         # The list may have been drawn before the viewer lost their role or an admin locked editing.
@@ -607,17 +610,54 @@ def handle_missing_backblasts_overflow(
             site_q_map = get_site_q_slack_ids_by_ao([event_record.org_id], region_record.team_id)
             target_slack_ids = site_q_map.get(event_record.org_id, [])
 
+        # Someone holding two matching positions is listed twice.
+        target_slack_ids = list(dict.fromkeys(target_slack_ids))
+        missed_slack_ids = []
+        unconfirmed_slack_ids = []
+        # Without the SDK's retry: a refused retry would hide that the first attempt may have been posted.
+        reminder_client = copy.copy(client)
+        reminder_client.retry_handlers = []
         for target_id in target_slack_ids:
             try:
-                client.chat_postMessage(
+                reminder_client.chat_postMessage(
                     channel=target_id,
                     text=notify_text,
                     blocks=notify_blocks_rendered,
                 )
             except Exception as e:
-                logger.error(f"Error sending missing backblast notification to {target_id}: {e}")
+                # Only an error code from Slack proves a refusal: after a timeout or an unreadable response, the message
+                # may have been posted. For a response that isn't JSON, the SDK puts a sentence where the code goes.
+                slack_error = (e.response.get("error") if isinstance(e, SlackApiError) else None) or ""
+                if re.fullmatch(r"[a-z0-9_]+", slack_error) and slack_error not in SLACK_UNCONFIRMED_ERRORS:
+                    missed_slack_ids.append(target_id)
+                else:
+                    unconfirmed_slack_ids.append(target_id)
+                log_error_event(
+                    logger,
+                    "slack.missing_backblasts.notify_failed",
+                    e,
+                    event_id=event_instance_id,
+                    team_id=region_record.team_id,
+                    org_id=event_record.org_id,
+                )
 
-    build_missing_backblasts_form(body, client, logger, context, region_record, update_view_id=view_id)
+        if not target_slack_ids:
+            notice = "There's no one in this Slack workspace to remind, so no reminder was sent."
+        elif len(missed_slack_ids) == len(target_slack_ids):
+            notice = "The reminder couldn't be sent. Try again, or message them directly."
+        elif missed_slack_ids or unconfirmed_slack_ids:
+            sent_count = len(target_slack_ids) - len(missed_slack_ids) - len(unconfirmed_slack_ids)
+            notice = f"Slack confirmed {sent_count} of {len(target_slack_ids)} reminders."
+            if missed_slack_ids:
+                missed_people = ", ".join(f"<@{slack_id}>" for slack_id in missed_slack_ids)
+                notice += f" The reminder didn't reach {missed_people}, so message them directly."
+            if unconfirmed_slack_ids:
+                unconfirmed_people = ", ".join(f"<@{slack_id}>" for slack_id in unconfirmed_slack_ids)
+                notice += (
+                    f" The reminder may have reached {unconfirmed_people}, so check with them before sending another."
+                )
+
+    build_missing_backblasts_form(body, client, logger, context, region_record, update_view_id=view_id, notice=notice)
 
 
 def build_backblast_form(
