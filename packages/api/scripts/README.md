@@ -29,14 +29,15 @@ The following rules apply only to unprotected workouts in active series:
   series' end date are deactivated.
 - **Schedule changes:** a weekday, cadence or start-date change shows up as
   many off-schedule dates or many missing ones. The off-schedule count excludes
-  exceptions and recorded moves from both sides of the comparison. When at
+  exceptions, recorded moves and dates after the series' end date from both
+  sides of the comparison. The repair treats the series as rescheduled if at
   least half of the remaining active future dates (rounded down, at least two)
-  are off schedule, or more than half of the schedule's dates up to its latest
-  date have no row, the off-schedule dates are deactivated and the
-  schedule's dates are created up to the series' latest date (or for four
-  years from a start after it). Otherwise the dates up to the latest one are
-  left alone: an admin can move one date to another day without an
-  exception, and a gap may be a date someone deleted.
+  are off schedule, or more than half of the scheduled dates through the latest
+  workout have no row. It deactivates off-schedule dates and creates missing
+  dates through the latest workout (or for four years from a start after it).
+  Otherwise it preserves gaps and off-schedule dates through the latest workout
+  or an earlier end date. An admin may have moved a workout without recording
+  an exception or deleted it intentionally.
 
 If a series needs new dates but an off-schedule workout is protected, the
 repair skips both parts of the reschedule. Review the series manually before

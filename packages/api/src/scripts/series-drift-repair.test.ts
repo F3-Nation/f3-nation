@@ -294,6 +294,49 @@ describe("scheduleChanges", () => {
     ]);
   });
 
+  it("does not treat an earlier end date as a schedule change", () => {
+    const { missing, offSchedule } = scheduleChanges(
+      {
+        ...monday,
+        endDate: "2027-01-25",
+        dates: [
+          row(1, "2027-01-04"),
+          // An admin moved this week's date to Tuesday; 2027-01-18 was deleted.
+          row(2, "2027-01-12"),
+          row(3, "2027-01-25"),
+          row(4, "2027-02-01"),
+          row(5, "2027-02-08"),
+        ],
+      },
+      "2027-01-04",
+    );
+    expect(missing).toEqual([]);
+    expect(offSchedule.map(({ id }) => id)).toEqual([4, 5]);
+  });
+
+  it("counts an off-schedule workout on the end date as reschedule evidence", () => {
+    const { missing, offSchedule } = scheduleChanges(
+      {
+        ...monday,
+        endDate: "2027-02-02",
+        dates: [
+          row(1, "2027-01-04"),
+          row(2, "2027-01-11"),
+          row(3, "2027-01-18"),
+          row(4, "2027-01-26"),
+          row(5, "2027-02-02"),
+          row(6, "2027-02-08"),
+        ],
+      },
+      "2027-01-04",
+    );
+    expect(missing.map(({ startDate }) => startDate)).toEqual([
+      "2027-01-25",
+      "2027-02-01",
+    ]);
+    expect(offSchedule.map(({ id }) => id)).toEqual([4, 5, 6]);
+  });
+
   it("deactivates the dates after an earlier end date", () => {
     const { missing, offSchedule } = scheduleChanges(
       {

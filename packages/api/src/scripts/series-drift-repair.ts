@@ -393,11 +393,12 @@ async function scheduledSeries(
  *   through its end date (at most four years ahead).
  * - **An earlier end date**: active dates after the series' end date are
  *   candidates for deactivation.
- * - **A schedule change** (weekday, cadence or start date): half of its
- *   active future dates without an exception or recorded move, rounded
- *   down, are off schedule (at least two; every other week leaves that
- *   many), or more than half of the scheduled dates through the latest
- *   date have no row, as a change to a more frequent cadence leaves. The
+ * - **A schedule change** (weekday, cadence or start date): exclude exceptions,
+ *   recorded moves and dates past the series' end from the off-schedule
+ *   comparison. Shortening a series alone is not evidence of a new cadence.
+ *   A change is inferred when at least half of the remaining active future
+ *   dates (rounded down, at least two) are off schedule, or more than half
+ *   of the scheduled dates through the latest date have no row. The
  *   proposed changes deactivate off-schedule dates and create dates with
  *   no row, up to the series' latest date, or for four years from a
  *   start that comes after it.
@@ -465,7 +466,10 @@ export function scheduleChanges(
   const expectedWithin = expected.filter(within);
   const missingWithin = missing.filter(within);
   const unmoved = active.filter(
-    ({ exception, slotDate }) => exception === null && slotDate === null,
+    ({ exception, slotDate, startDate }) =>
+      exception === null &&
+      slotDate === null &&
+      (!series.endDate || startDate <= series.endDate),
   );
   const unmovedOff = unmoved.filter(
     ({ startDate }) => !onSchedule.has(startDate),
