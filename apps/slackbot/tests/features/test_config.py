@@ -245,7 +245,7 @@ def test_missing_stored_settings_do_not_offer_cached_reminder_choice(monkeypatch
 ADMIN = (SimpleNamespace(id=8, f3_name="Synthetic Admin"), SimpleNamespace(slack_id="U_ADMIN"))
 
 
-def _open_settings(monkeypatch, *, admins, api_error=None):
+def _open_settings(monkeypatch, *, admins, api_error=None, org_id=42):
     """Opens settings as F3 user 7. ``admins`` is what each read of the region's admins returns, in order."""
     monkeypatch.setattr(config, "ALL_USERS_ARE_ADMINS", False)
     monkeypatch.setattr(config, "get_user", MagicMock(return_value=SimpleNamespace(user_id=7)))
@@ -255,7 +255,7 @@ def _open_settings(monkeypatch, *, admins, api_error=None):
     monkeypatch.setattr(connect, "get_f3_api_client", lambda: api)
     client = MagicMock()
     body = {"text": "", "user_id": "U1", actions.LOADING_ID: "V_LOADING"}
-    config.build_config_form(body, client, MagicMock(), {}, SlackSettings(team_id="T1", org_id=42))
+    config.build_config_form(body, client, MagicMock(), {}, SlackSettings(team_id="T1", org_id=org_id))
     return api, str(client.views_update.call_args.kwargs["view"])
 
 
@@ -279,6 +279,36 @@ def test_losing_the_claim_to_someone_else_shows_who_the_admin_is(monkeypatch):
 
     assert "<@U_ADMIN>" in view
     assert actions.REGION_INFO_BUTTON not in view
+
+
+def test_opening_settings_in_an_unconnected_workspace_claims_nothing(monkeypatch):
+    api, view = _open_settings(monkeypatch, admins=[[]], org_id=None)
+
+    api.post.assert_not_called()
+    assert actions.CONFIG_CONNECT in view
+    assert actions.REGION_INFO_BUTTON not in view
+
+
+def test_a_member_made_admin_while_their_claim_was_refused_sees_the_admin_settings(monkeypatch):
+    me = (SimpleNamespace(id=7, f3_name="Synthetic Me"), SimpleNamespace(slack_id="U1"))
+    _, view = _open_settings(monkeypatch, admins=[[], [me]], api_error=F3ApiError(409, '{"code": "CONFLICT"}'))
+
+    assert actions.REGION_INFO_BUTTON in view
+
+
+def test_a_member_with_an_inactive_account_is_told_why_settings_cannot_open(monkeypatch):
+    error = F3ApiAuthError(401, '{"code": "ACTING_USER_INVALID"}')
+    _, view = _open_settings(monkeypatch, admins=[[]], api_error=error)
+
+    assert config.ACCOUNT_INACTIVE in view
+    assert actions.REGION_INFO_BUTTON not in view
+
+
+def test_a_fault_is_raised_even_if_the_region_gained_an_admin(monkeypatch):
+    error = F3ApiError(500, "")
+    with pytest.raises(F3ApiError) as raised:
+        _open_settings(monkeypatch, admins=[[], [ADMIN]], api_error=error)
+    assert raised.value is error
 
 
 @pytest.mark.parametrize(

@@ -21,6 +21,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from features import connect, db_admin
 from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.api_client.refusal import describe_refusal
 from utilities import constants
 from utilities.builders import send_error_response, update_submission_wait_view
 from utilities.constants import ALL_USERS_ARE_ADMINS
@@ -37,6 +38,8 @@ from utilities.helper_functions import (
     update_local_region_records,
 )
 from utilities.slack import actions, forms
+
+ACCOUNT_INACTIVE = "Settings can't be opened because your F3 account isn't active. Reactivate it, then try again."
 
 
 def build_config_form(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -58,10 +61,19 @@ def build_config_form(body: dict, client: WebClient, logger: Logger, context: di
                     connect.claim_first_admin(region_record.org_id, slack_user.user_id)
                     user_is_admin = True
                 except F3ApiError as error:
+                    _, summary, code = describe_refusal(error, {}, "")
+                    if code == "ACTING_USER_INVALID":
+                        logger.warning(
+                            f"slackbot.region_settings.first_admin_refused status={error.status_code} {summary} "
+                            f"region_id={region_record.org_id}"
+                        )
+                        send_error_response(body, client, ACCOUNT_INACTIVE)
+                        return
                     # Someone else may have become the first admin since the list was read.
                     admin_users = get_admin_users(region_record.org_id, region_record.team_id)
                     if error.status_code != 409 or not admin_users:
                         raise
+                    user_is_admin = any(u[0].id == slack_user.user_id for u in admin_users)
 
         if user_is_admin:
             config_form = copy.deepcopy(forms.CONFIG_FORM)

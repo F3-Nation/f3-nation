@@ -135,7 +135,8 @@ def grant_region_admin(region_id: int, acting_user_id: int, user_id: int) -> Non
 
 
 def claim_first_admin(region_id: int, acting_user_id: int) -> None:
-    """Makes the acting user the region's admin. The API refuses with 409 if the region already has one."""
+    """Makes the acting user the region's admin, and succeeds if they already are one. The API refuses with 409 if
+    someone else is, or if another change held the region too long, so a 409 doesn't prove the region has an admin."""
     get_f3_api_client().post(f"/v1/org/region/{region_id}/first-admin", json={}, acting_user_id=acting_user_id)
 
 
@@ -455,7 +456,11 @@ def handle_approve_connection(
             message = _grant_refusal_message(error, requester)
             if message is None:
                 raise
-            logger.warning(f"slackbot.region_connection.approval_refused status={error.status_code}")
+            _, summary, _ = describe_refusal(error, {}, "")
+            logger.warning(
+                f"slackbot.region_connection.approval_refused status={error.status_code} {summary} "
+                f"region_id={org_record.id}"
+            )
             send_error_response(body, client, message)
             return
 

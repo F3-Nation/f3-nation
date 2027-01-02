@@ -184,7 +184,8 @@ Approving a workspace's connection makes the requester an admin through the same
 endpoint, as the approver, with only the requester in `admins.managedUserIds`.
 Opening settings in a region with no admin calls
 `POST /v1/org/region/{id}/first-admin` as that member, who needs no role. It
-returns `CONFLICT` when the region already has an admin. See
+succeeds if that member already is an admin, and returns `CONFLICT` when someone
+else is or when another change held the region too long. See
 [Connecting a Slack workspace to a region](../../../docs/specs/slack-region-connection.md).
 
 ### AOs
