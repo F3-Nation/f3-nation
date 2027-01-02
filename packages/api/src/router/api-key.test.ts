@@ -139,12 +139,11 @@ describe("API Key Router", () => {
       const result = await client.apiKey.list();
 
       // Check that keys have signature
-      if (result.apiKeys.length > 0) {
-        const key = result.apiKeys.find((k) => k.id === createResult.id);
-        expect(key).toBeDefined();
-        expect(key?.keySignature).toBeDefined();
-        expect(key?.keySignature.length).toBe(4);
-      }
+      expect(result.apiKeys.length).toBeGreaterThan(0);
+      const key = result.apiKeys.find((k) => k.id === createResult.id);
+      expect(key).toBeDefined();
+      expect(key?.keySignature).toBeDefined();
+      expect(key?.keySignature.length).toBe(4);
     });
 
     // A key with no roles can exist in the database although `create` refuses

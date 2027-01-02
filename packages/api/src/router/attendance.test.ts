@@ -1074,11 +1074,14 @@ describe("Attendance Router", () => {
         expect(rejectionMessages(results)).toEqual([]);
         expect(rows).toHaveLength(1);
         expect(row?.attendanceType).toBe("pax");
-        for (const result of results) {
-          if (result.status === "fulfilled") {
-            expect(result.value.attendanceId).toBe(row?.id);
-          }
-        }
+        expect(results).toHaveLength(2);
+        expect(
+          results.every(
+            (result) =>
+              result.status === "fulfilled" &&
+              result.value.attendanceId === row?.id,
+          ),
+        ).toBe(true);
       }
     });
 
@@ -1128,10 +1131,10 @@ describe("Attendance Router", () => {
         expect(rows).toHaveLength(1);
         expect(fulfilled).toHaveLength(1);
         expect(rejected).toHaveLength(1);
-        const winner = fulfilled[0];
-        const loser = rejected[0];
-        if (winner?.status !== "fulfilled" || loser?.status !== "rejected")
-          return;
+        const winner = fulfilled[0]!;
+        const loser = rejected[0]!;
+        expect(winner.status).toBe("fulfilled");
+        expect(loser.status).toBe("rejected");
         expect(winner.value.attendanceId).toBe(rows[0]?.id);
         expect(loser.reason).toMatchObject({
           code: "CONFLICT",
@@ -3729,11 +3732,8 @@ describe("Attendance Router", () => {
 
           expect(await getAttendanceType(existing.id)).toBe("q");
           expect(await countUpdates()).toBe(before + updates);
-          if (updates === 0) {
-            expect(await readUpdated()).toBe(updatedBefore);
-          } else {
-            expect(await readUpdated()).not.toBe(updatedBefore);
-          }
+          const updatedAfter = await readUpdated();
+          expect(updatedAfter !== updatedBefore).toBe(updates !== 0);
         },
       );
     });

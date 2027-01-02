@@ -127,13 +127,14 @@ describe("Rate Limiting Middleware", () => {
 
     const client = await createTestClientWithHeaders(mockHeaders);
 
-    try {
-      await client.test();
-      expect.fail("Expected error to be thrown");
-    } catch (error) {
-      expect((error as Error).message).toMatch(/Rate limit exceeded/);
-      expect((error as Error).message).toMatch(/Try again in \d+s/);
-    }
+    const message = await client.test().then(
+      () => {
+        throw new Error("Expected rate limit error to be thrown");
+      },
+      (error) => (error as Error).message,
+    );
+    expect(message).toMatch(/Rate limit exceeded/);
+    expect(message).toMatch(/Try again in \d+s/);
   });
 
   it("should use fallback retry time when reset is not provided", async () => {
@@ -150,13 +151,14 @@ describe("Rate Limiting Middleware", () => {
 
     const client = await createTestClientWithHeaders(mockHeaders);
 
-    try {
-      await client.test();
-      expect.fail("Expected error to be thrown");
-    } catch (error) {
-      // Should use fallback of 60 seconds
-      expect((error as Error).message).toMatch(/Try again in 60s/);
-    }
+    const message = await client.test().then(
+      () => {
+        throw new Error("Expected rate limit error to be thrown");
+      },
+      (error) => (error as Error).message,
+    );
+    // Should use fallback of 60 seconds
+    expect(message).toMatch(/Try again in 60s/);
   });
 
   it("should prefer x-forwarded-for over x-real-ip", async () => {

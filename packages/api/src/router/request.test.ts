@@ -348,31 +348,62 @@ describe("Request Router", () => {
     });
 
     it("should paginate results correctly", async () => {
+      // request.all scopes by database roles, so seed a real nation admin.
+      await getOrCreateRoles();
+      const nationOrg = await getOrCreateF3NationOrg();
+      const [user] = await db
+        .insert(schema.users)
+        .values({ email: `${uniqueId()}@example.com`, f3Name: "Paging Admin" })
+        .returning({ id: schema.users.id });
+      const [adminRole] = await db
+        .select({ id: schema.roles.id })
+        .from(schema.roles)
+        .where(eq(schema.roles.name, "admin"));
+      if (!user || !adminRole) throw new Error("Failed to seed nation admin");
+      onTestFinished(() => cleanup.user(user.id));
+      await db
+        .insert(schema.rolesXUsersXOrg)
+        .values({ userId: user.id, orgId: nationOrg.id, roleId: adminRole.id });
+
+      const region = await createTestRegion();
+      const eventName = `Paging ${uniqueId()}`;
+      const seeded = await db
+        .insert(schema.updateRequests)
+        .values(
+          Array.from({ length: 3 }, () => ({
+            regionId: region.id,
+            requestType: "create_event" as const,
+            eventName,
+            submittedBy: "paging@example.com",
+            status: "pending" as const,
+          })),
+        )
+        .returning({ id: schema.updateRequests.id });
+      createdRequestIds.push(...seeded.map((request) => request.id));
+
       const session = await createAdminSession();
-      await mockAuthWithSession(session);
+      await mockAuthWithSession({
+        ...session,
+        id: user.id,
+        user: {
+          id: String(user.id),
+          email: session.email,
+          roles: session.roles ?? [],
+        },
+      });
 
       const client = createTestClient();
-      const page1 = await client.request.all({
-        pageIndex: 0,
-        pageSize: 2,
-      });
+      const page = (pageIndex: number) =>
+        client.request.all({ searchTerm: eventName, pageIndex, pageSize: 2 });
+      const page1 = await page(0);
+      const page2 = await page(1);
 
-      const page2 = await client.request.all({
-        pageIndex: 1,
-        pageSize: 2,
-      });
-
-      expect(page1.requests.length).toBeLessThanOrEqual(2);
-      expect(page2.requests.length).toBeLessThanOrEqual(2);
-
-      // Results should be different if there are more than 2 requests
-      if (
-        page1.totalCount > 2 &&
-        page1.requests.length > 0 &&
-        page2.requests.length > 0
-      ) {
-        expect(page1.requests[0]?.id).not.toBe(page2.requests[0]?.id);
-      }
+      expect(page1.totalCount).toBe(3);
+      expect(page1.requests).toHaveLength(2);
+      expect(page2.requests).toHaveLength(1);
+      expect(page1.requests.map((request) => request.id)).not.toContain(
+        page2.requests[0]?.id,
+      );
     });
 
     it("should filter by status", async () => {

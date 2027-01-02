@@ -398,16 +398,19 @@ describe("audit history migration (#664)", () => {
           sql`SELECT row_id FROM audit_fixture_history.keys`,
         );
         expect(historyRows).toEqual([{ row_id: "1:2" }]);
+        let repaired: { row_id: string }[] | null = null;
         if (change === "rename") {
           await tx.execute(
             sql`SELECT audit.enable_tracking('audit_fixture.keys', ARRAY['updated'])`,
           );
           await tx.execute(sql`UPDATE audit_fixture.keys SET renamed=4`);
-          const repaired = await tx.execute(
+          repaired = await tx.execute(
             sql`SELECT row_id FROM audit_fixture_history.keys ORDER BY id`,
           );
-          expect(repaired).toEqual([{ row_id: "1:2" }, { row_id: "1:4" }]);
         }
+        expect(repaired).toEqual(
+          change === "rename" ? [{ row_id: "1:2" }, { row_id: "1:4" }] : null,
+        );
       }),
   );
 
@@ -651,6 +654,7 @@ describe("audit history migration (#664)", () => {
           });
         }
         expect(await history(tx)).toHaveLength(0);
+        let redactedSecret: string | undefined;
         if (change === "rename") {
           await tx.execute(
             sql`SELECT audit.enable_tracking('audit_fixture.rows', ARRAY['updated'], ARRAY['renamed_secret'])`,
@@ -658,10 +662,18 @@ describe("audit history migration (#664)", () => {
           await tx.execute(
             sql`INSERT INTO audit_fixture.rows (id, renamed_secret) VALUES (1, 'synthetic-secret')`,
           );
-          expect((await history(tx))[0]?.new_row?.renamed_secret).toBe(
-            "[redacted]",
-          );
+          const row = (await history(tx))[0]?.new_row;
+          redactedSecret =
+            row &&
+            typeof row === "object" &&
+            "renamed_secret" in row &&
+            typeof row.renamed_secret === "string"
+              ? row.renamed_secret
+              : undefined;
         }
+        expect(redactedSecret).toBe(
+          change === "rename" ? "[redacted]" : undefined,
+        );
       }),
   );
 
