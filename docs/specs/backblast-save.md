@@ -148,8 +148,10 @@ rules.
   not, or the event is closed, was canceled, was removed from the list or is no
   longer in the region, THEN nobody is reminded and they are told why.
   WHEN there is nobody in the Slack workspace to remind, or Slack refuses any of
-  the messages, THEN the list says the reminder wasn't sent, or how many people
-  it reached and who it missed.
+  the messages, THEN the list says the reminder wasn't sent, or how many
+  reminders Slack confirmed and who was missed. WHEN Slack doesn't confirm
+  whether a message was posted, such as after a timeout, THEN the list names who
+  may already have it instead of calling them missed.
 
 ## 5. Roles & authorization (RBAC)
 

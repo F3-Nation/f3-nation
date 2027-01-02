@@ -565,26 +565,51 @@ def _notice(view: dict) -> str | None:
     return text.removeprefix(":warning: ") if text.startswith(":warning: ") else None
 
 
+REFUSED = SlackApiError("secret detail", {"error": "messages_tab_disabled"})
+MAY_HAVE_POSTED = {
+    "timeout": TimeoutError("secret detail"),
+    "internal_error": SlackApiError("secret detail", {"error": "internal_error"}),
+    "unreadable_response": SlackApiError("secret detail", {"status": 502, "body": "Bad Gateway"}),
+}
+
+
 @pytest.mark.parametrize(
-    ("unreachable", "expected"),
+    ("failures", "expected"),
     [
-        ([Q_USER, CO_Q_USER], "The reminder couldn't be sent. Try again, or message them directly."),
         (
-            [Q_USER],
-            "The reminder reached only 1 of 2 people. "
-            f"It didn't reach <@{SLACK_IDS[Q_USER]}>, so message them directly.",
+            {Q_USER: REFUSED, CO_Q_USER: REFUSED},
+            "The reminder couldn't be sent. Try again, or message them directly.",
+        ),
+        (
+            {Q_USER: REFUSED},
+            "Slack confirmed 1 of 2 reminders. "
+            f"The reminder didn't reach <@{SLACK_IDS[Q_USER]}>, so message them directly.",
+        ),
+        *(
+            (
+                {Q_USER: error},
+                "Slack confirmed 1 of 2 reminders. "
+                f"The reminder may have reached <@{SLACK_IDS[Q_USER]}>, so check with them before sending another.",
+            )
+            for error in MAY_HAVE_POSTED.values()
+        ),
+        (
+            {Q_USER: REFUSED, CO_Q_USER: MAY_HAVE_POSTED["timeout"]},
+            "Slack confirmed 0 of 2 reminders. "
+            f"The reminder didn't reach <@{SLACK_IDS[Q_USER]}>, so message them directly. "
+            f"The reminder may have reached <@{SLACK_IDS[CO_Q_USER]}>, so check with them before sending another.",
         ),
     ],
-    ids=["all_failed", "some_failed"],
+    ids=["all_refused", "some_refused", *MAY_HAVE_POSTED, "refused_and_unconfirmed"],
 )
-def test_a_reminder_slack_refuses_is_reported_and_logged(db, region_record, unreachable, expected):
+def test_a_reminder_slack_does_not_confirm_is_reported_and_logged(db, region_record, failures, expected):
     _seed_missing_backblast(db)
-    refused = [SLACK_IDS[user_id] for user_id in unreachable]
+    errors = {SLACK_IDS[user_id]: error for user_id, error in failures.items()}
     client = MagicMock()
 
     def send(channel, **kwargs):
-        if channel in refused:
-            raise RuntimeError("secret detail")
+        if channel in errors:
+            raise errors[channel]
 
     client.chat_postMessage.side_effect = send
     logger = MagicMock()
@@ -594,11 +619,27 @@ def test_a_reminder_slack_refuses_is_reported_and_logged(db, region_record, unre
     assert client.chat_postMessage.call_count == 2
     assert _notice(_view(client)) == expected
     logged = [call.kwargs["extra"]["json_fields"] for call in logger.log.call_args_list]
-    assert [
-        (fields["event"], fields["event_id"], fields["team_id"], fields["org_id"], fields["error_type"])
-        for fields in logged
-    ] == [("slack.missing_backblasts.notify_failed", EVENT_ID, TEAM_ID, AO_ID, "RuntimeError")] * len(refused)
+    assert {(fields["event"], fields["event_id"], fields["team_id"], fields["org_id"]) for fields in logged} == {
+        ("slack.missing_backblasts.notify_failed", EVENT_ID, TEAM_ID, AO_ID)
+    }
+    assert sorted(fields["error_type"] for fields in logged) == sorted(
+        type(error).__name__ for error in failures.values()
+    )
     assert "secret detail" not in str(logger.mock_calls)
+
+
+def test_a_site_q_with_two_matching_positions_is_reminded_once(db, region_record):
+    _seed_missing_backblast(db)
+    _make_site_q(db, CO_Q_USER)
+    with Session(db) as session:
+        session.add(Position(id=2, name="Site Q"))
+        session.flush()
+        session.add(Position_x_Org_x_User(position_id=2, org_id=AO_ID, user_id=CO_Q_USER))
+        session.commit()
+
+    client = _tap(PAX_USER, "Notify Site Q", region_record)
+
+    assert [call.kwargs["channel"] for call in client.chat_postMessage.call_args_list] == [SLACK_IDS[CO_Q_USER]]
 
 
 @pytest.mark.parametrize("action", ["Notify Q", "Notify Site Q"])
