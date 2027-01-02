@@ -75,3 +75,17 @@ export async function getMyProfile() {
   });
   return result.user;
 }
+
+/**
+ * One person (`user` is `null` when there is none). Their contact details are
+ * included only when the signed-in admin may read them, as `includePii` says. For server components, which
+ * can't use `~/orpc/client`: its requests go to Admin's proxy without the
+ * browser's cookie.
+ */
+export async function getUserById(id: number) {
+  const client = await getApiClient();
+  return await client.user.byId(
+    { id, includePii: true },
+    { signal: AbortSignal.timeout(API_REQUEST_TIMEOUT_MS) },
+  );
+}

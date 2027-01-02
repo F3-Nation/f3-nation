@@ -4,6 +4,7 @@ import {
   isServiceRole,
   roleAllowedOnOrgType,
 } from "@acme/shared/app/permissions";
+import type { AdminSessionRole } from "~/lib/auth/session";
 
 interface RoleDisplay {
   label: string;
@@ -84,6 +85,15 @@ const FALLBACK_BADGE_CLASS = "bg-muted text-muted-foreground border-muted";
 /** False for a null or for a role name this build doesn't know. */
 export function isUserRole(roleName: string | null): roleName is UserRole {
   return roleName !== null && Object.hasOwn(ROLE_DISPLAY, roleName);
+}
+
+/** A saved user's roles as the session holds them, after editing your own. */
+export function toSessionRoles(
+  roles: { orgId: number; orgName?: string | null; roleName: string | null }[],
+): AdminSessionRole[] {
+  return roles.flatMap(({ orgId, orgName, roleName }) =>
+    orgName && isUserRole(roleName) ? [{ orgId, orgName, roleName }] : [],
+  );
 }
 
 function displayFor(roleName: string | null): RoleDisplay | undefined {

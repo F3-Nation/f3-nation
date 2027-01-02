@@ -2,8 +2,7 @@
 
 import { UserPlus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ComponentProps } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
@@ -60,13 +59,13 @@ import {
 } from "~/orpc/react";
 import { useFetchAllPages } from "~/utils/hooks/use-fetch-all-pages";
 import type { DataType } from "~/utils/store/modal";
-import { isUserRole, toRoleAssignments } from "~/lib/roles";
+import { toRoleAssignments, toSessionRoles } from "~/lib/roles";
 import { RoleBadges } from "~/app/_components/role-badges";
-import type { AdminSessionRole } from "~/lib/auth/session";
 import { useAdminSession } from "~/lib/auth/client";
 import { ModalType, closeModal, openModal } from "~/utils/store/modal";
-import { AdminScopeOrgTypes } from "~/app/_components/org/org-ancestry";
 import { EmailChangeHint } from "~/app/_components/email-change-hint";
+import { ProfileInput } from "~/app/_components/profile-input";
+import { useProfileEditorOrgs } from "~/utils/hooks/use-profile-editor-orgs";
 import { canEditUserProfile } from "./user-editor-config";
 
 // A server error thrown without a message still arrives carrying this default.
@@ -76,23 +75,6 @@ function unauthorizedMessage(message: string) {
   return message && message !== DEFAULT_UNAUTHORIZED_MESSAGE
     ? message
     : "You are not authorized to update this user";
-}
-
-function ProfileInput({
-  locked,
-  className,
-  ...props
-}: ComponentProps<typeof Input> & { locked: boolean }) {
-  return (
-    <Input
-      {...props}
-      readOnly={locked}
-      className={cn(
-        locked && "cursor-text bg-muted text-muted-foreground",
-        className,
-      )}
-    />
-  );
 }
 
 export default function UserModal({
@@ -171,41 +153,13 @@ export default function UserModal({
     });
   }
 
-  // Get orgs where user has admin role (required to manage access)
-  const { data: accessibleOrgs } = useFetchAllPages({
-    path: ["org", "accessible"],
-    queryKey: ["org.accessible.adminUsersModal"],
-    fetchPage: async ({ pageIndex, pageSize }) => {
-      const { orgs, total } = await client.org.accessible({
-        orgTypes: AdminScopeOrgTypes,
-        pageIndex,
-        pageSize,
-      });
-      return { items: orgs, total };
-    },
-  });
-  const accessibleOrgsData = useMemo(
-    () => (accessibleOrgs ? { orgs: accessibleOrgs } : undefined),
-    [accessibleOrgs],
-  );
-
-  // Filter to only orgs where user is admin (or all orgs if nation admin - roles will be empty)
-  const orgs = useMemo(() => {
-    if (!accessibleOrgsData?.orgs) return { orgs: [] };
-    const adminOrgs = accessibleOrgsData.orgs.filter(
-      (org) =>
-        // Nation admins get empty roles array but can manage all orgs
-        org.roles.length === 0 ||
-        org.roles.includes("admin") ||
-        org.roles.includes("editor"),
-    );
-    return { orgs: adminOrgs };
-  }, [accessibleOrgsData]);
+  const { orgs: editableOrgs, isLoaded: areEditableOrgsLoaded } =
+    useProfileEditorOrgs();
 
   const canEditUser = canEditUserProfile({
     user,
     sessionUserId: session?.id,
-    editableOrgs: orgs.orgs,
+    editableOrgs,
   });
   const showManageAccess = !!user?.id;
 
@@ -255,19 +209,8 @@ export default function UserModal({
     orpc.user.crupdate.mutationOptions({
       onSuccess: async (data) => {
         await invalidateQueries("user");
-        const roles: AdminSessionRole[] = data.roles.flatMap((role) =>
-          role.orgName && isUserRole(role.roleName)
-            ? [
-                {
-                  orgId: role.orgId,
-                  orgName: role.orgName,
-                  roleName: role.roleName,
-                },
-              ]
-            : [],
-        );
         if (session?.id === data.id) {
-          await update({ ...session, roles });
+          await update({ ...session, roles: toSessionRoles(data.roles) });
         }
         closeModal();
         toast.success("Successfully updated user");
@@ -321,7 +264,7 @@ export default function UserModal({
           </DialogTitle>
         </DialogHeader>
 
-        {accessibleOrgs && !canEditUser && (
+        {areEditableOrgsLoaded && !canEditUser && (
           <DialogDescription className="rounded-md border border-border bg-muted px-3 py-2 text-foreground">
             {user?.homeRegionId == null
               ? "Only nation admins and editors can edit the profile of a user with no home region."

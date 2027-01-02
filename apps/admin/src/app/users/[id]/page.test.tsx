@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
-vi.mock("~/orpc/client", () => ({ client: { user: { byId: mocks.byId } } }));
+vi.mock("~/lib/api/client", () => ({ getUserById: mocks.byId }));
 vi.mock("./user-mutate", () => ({ default: () => null }));
 
 function renderPage(id: string) {
@@ -31,9 +31,9 @@ describe("UserEditPage", () => {
   );
 
   it("404s when the user does not exist", async () => {
-    mocks.byId.mockResolvedValue({ user: null, includePii: true });
+    mocks.byId.mockResolvedValue({ user: null, includePii: false });
     await expect(renderPage("7")).rejects.toThrow("NEXT_NOT_FOUND");
-    expect(mocks.byId).toHaveBeenCalledWith({ id: 7, includePii: true });
+    expect(mocks.byId).toHaveBeenCalledExactlyOnceWith(7);
   });
 
   it("calls the API for the largest int4 id", async () => {
@@ -42,17 +42,14 @@ describe("UserEditPage", () => {
       includePii: true,
     });
     await renderPage("2147483647");
-    expect(mocks.byId).toHaveBeenCalledWith({
-      id: 2147483647,
-      includePii: true,
-    });
+    expect(mocks.byId).toHaveBeenCalledExactlyOnceWith(2147483647);
   });
 
   it("renders the form for an existing user", async () => {
     const user = { id: 7 };
-    mocks.byId.mockResolvedValue({ user, includePii: true });
+    mocks.byId.mockResolvedValue({ user, includePii: false });
     const element = await renderPage("7");
-    expect(element.props).toEqual({ user });
+    expect(element.props).toEqual({ user, includePii: false });
     expect(mocks.notFound).not.toHaveBeenCalled();
   });
 
