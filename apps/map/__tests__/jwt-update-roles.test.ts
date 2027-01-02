@@ -32,6 +32,11 @@ vi.mock("@acme/auth/lib/md-pg-drizzzle-adapter", async (importOriginal) => {
   };
 });
 
+// getSessionFromHeaders looks the account up in the database, which apps/api's
+// session tests cover. Here it always exists.
+const accountStillExists = vi.fn();
+vi.mock("@acme/auth/lib/account-still-exists", () => ({ accountStillExists }));
+
 const EDITOR: OrgRole = { orgId: 42, orgName: "Anytown", roleName: "editor" };
 const FORGED_ADMIN: OrgRole = {
   orgId: 1,
@@ -274,6 +279,7 @@ describe("development identity provenance", () => {
     "preserves marker %s through real encrypted-cookie resolution",
     async (devMode) => {
       await loadJwtCallback();
+      accountStillExists.mockReset().mockResolvedValue(true);
       const { authConfig } = await import("@acme/auth/config");
       const secret = "synthetic-cookie-provenance-test-secret";
       authConfig.secret = secret;

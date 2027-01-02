@@ -14,6 +14,8 @@ export interface SessionCookieOptions {
   email?: string;
   name?: string;
   roles?: OrgRole[];
+  /** Set by a Development Mode sign-in. */
+  devMode?: boolean;
   /**
    * encode() ALWAYS sets exp = now + maxAge, clobbering any exp in the token
    * payload. @auth/core's decode applies a 15s clockTolerance, so an expired
@@ -39,6 +41,7 @@ export async function sessionCookie(
       email: opts.email ?? "char-cookie@example.com",
       name: opts.name ?? "Char Cookie User",
       roles: opts.roles ?? [],
+      devMode: opts.devMode,
       // A current token: its roles came from sign-in. Without the marker the
       // jwt callback re-reads roles from the database (packages/auth config).
       rolesVersion: 1,

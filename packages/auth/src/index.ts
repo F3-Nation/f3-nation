@@ -3,6 +3,7 @@ import NextAuth from "next-auth";
 import type { Session } from "next-auth";
 
 import { authConfig } from "./config";
+import { accountStillExists } from "./lib/account-still-exists";
 import { logWarn } from "./logger";
 
 export type { Session } from "next-auth";
@@ -13,8 +14,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth(authConfig);
  * request scope (e.g. apps/api, which cannot use the no-arg `auth()` once it
  * leaves Next). Ports next-auth's own private `getSession`/`parseSessionResponse`
  * (headers() -> synthetic Request -> `Auth()` against this same authConfig) so
- * the resolved session is guaranteed identical in shape to `auth()`'s — pinned
- * by apps/api/characterization/auth/session-parity.char.test.ts.
+ * the resolved session has the same shape as `auth()`'s. Unlike `auth()`, it
+ * resolves to null once the account has been deleted or merged away.
  *
  * Must be defined after `NextAuth(authConfig)` above: that call runs
  * `setEnvDefaults` on `authConfig` (fills in `secret`/`basePath`/`trustHost`
@@ -84,5 +85,6 @@ export async function getSessionFromHeaders(
   // an invalid session cookie) -- intentionally dropped. This function is
   // only used as an oRPC middleware authorization gate, which has no
   // Response object of its own to carry Set-Cookie back to the client.
-  return (await response.json()) as Session | null;
+  const session = (await response.json()) as Session | null;
+  return session && (await accountStillExists(session)) ? session : null;
 }
