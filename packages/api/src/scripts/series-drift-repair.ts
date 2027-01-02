@@ -391,22 +391,26 @@ async function scheduledSeries(
  *   centuries of dates).
  * - **A later end date**: the schedule's dates after the series' latest date,
  *   through its end date (at most four years ahead).
- * - **An earlier end date**: active dates without an exception after the
- *   series' end date are deactivated.
+ * - **An earlier end date**: active dates after the series' end date are
+ *   candidates for deactivation.
  * - **A schedule change** (weekday, cadence or start date): half of its
  *   active future dates without an exception or recorded move, rounded
  *   down, are off schedule (at least two; every other week leaves that
  *   many), or more than half of the scheduled dates through the latest
  *   date have no row, as a change to a more frequent cadence leaves. The
- *   off-schedule dates are deactivated and the schedule's dates with no row
- *   are created, up to the series' latest date, or for four years from a
+ *   proposed changes deactivate off-schedule dates and create dates with
+ *   no row, up to the series' latest date, or for four years from a
  *   start that comes after it.
  *
  * A moved workout's original date counts as having a row: it is never created
  * and never counted as missing, so the move isn't undone by a duplicate.
  *
- * Otherwise the dates up to the latest one are left alone: an admin can move
- * one date to another day without an exception, and a gap may be a date
+ * `offSchedule` also returns active exception dates (except closed ones) and
+ * recorded moves, so the caller can see what a replacement would overlap. The
+ * caller must hold those dates, never deactivate them.
+ *
+ * Without a schedule or end date change, leave existing dates alone. An admin
+ * can move one date without an exception, and a gap may be a date
  * someone deleted.
  */
 export function scheduleChanges(
@@ -541,7 +545,8 @@ export async function findDrift(
               SELECT 1 FROM attendance a WHERE a.event_instance_id = ei.id
             ) THEN 'attendance'
             WHEN ei.preblast IS NOT NULL OR ei.backblast IS NOT NULL
-              OR ei.preblast_rich IS NOT NULL OR ei.backblast_rich IS NOT NULL
+              OR NULLIF(ei.preblast_rich, 'null'::jsonb) IS NOT NULL
+              OR NULLIF(ei.backblast_rich, 'null'::jsonb) IS NOT NULL
               OR ei.preblast_ts IS NOT NULL OR ei.backblast_ts IS NOT NULL THEN 'blast'
             WHEN ei.org_id <> s.org_id THEN 'different AO'
           END AS reason
@@ -799,7 +804,6 @@ export type RepairOutcome = "nothing" | "dry-run" | "declined" | "applied";
 const SKIP_LABELS: [keyof DriftOptions, string][] = [
   ["skipLocation", "locations"],
   ["skipName", "names"],
-  ["skipAo", "AOs"],
   ["skipDescription", "descriptions"],
   ["skipEventTypes", "event types"],
   ["skipSchedule", "the schedule"],
@@ -817,7 +821,8 @@ export async function runRepair(
     ([, label]) => label,
   );
   const leaving =
-    skipped.length > 0 ? `, leaving ${skipped.join(", ")} alone` : "";
+    (skipped.length > 0 ? `, leaving ${skipped.join(", ")} alone` : "") +
+    (options.skipAo ? ", not reporting AO-only differences" : "");
   deps.print(`Database ${deps.database}, checking ${scope}${leaving}.`);
 
   const planned = await deps.findDrift(options);

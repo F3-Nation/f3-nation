@@ -625,6 +625,20 @@ describe("series drift repair against Postgres", () => {
     }
   });
 
+  it("does not hold a workout for JSON null in rich blast fields", async () => {
+    await client`UPDATE event_instances
+      SET preblast_rich='null'::jsonb, backblast_rich='null'::jsonb
+      WHERE id=${ids.g}`;
+    try {
+      const plan = await mine();
+      expect(driftedIds(plan)).toContain(ids.g);
+      expect(plan.held.map(({ id }) => id)).not.toContain(ids.g);
+    } finally {
+      await client`UPDATE event_instances
+        SET preblast_rich=NULL, backblast_rich=NULL WHERE id=${ids.g}`;
+    }
+  });
+
   it("rejects a preblast added to a field repair after preview", async () => {
     const preview = await findDrift(client, NO_OPTIONS);
     await client`UPDATE event_instances SET preblast='notice' WHERE id=${ids.g}`;
@@ -823,6 +837,10 @@ describe("series drift repair against Postgres", () => {
         });
       }
     }
+    const onNewSchedule = await insertDate(withException, {
+      startDate: day(8),
+      startTime: "0545",
+    });
     const originals = await Promise.all(blocked.map(datesOf));
     const deferredId = originals[2]![1]!.id;
     const deferredBefore = await read(deferredId);
@@ -941,6 +959,7 @@ describe("series drift repair against Postgres", () => {
       Promise.all(protectedDates.map(({ id }) => read(id)));
     const original = await snapshot();
     const preview = await findDrift(client, NO_OPTIONS);
+    expect(driftedIds(preview)).toContain(onNewSchedule);
     expect(
       preview.missing
         .filter((d) => d.seriesId === movedSeries)
@@ -1022,6 +1041,7 @@ describe("series drift repair against Postgres", () => {
     );
     expect(outcome).toBe("applied");
     expect(await snapshot()).toEqual(original);
+    expect(await read(onNewSchedule)).toMatchObject({ startTime: "0515" });
     expect(await read(deferredId)).toEqual(deferredBefore);
     expect(await Promise.all(blocked.map(datesOf))).toEqual(originals);
     expect(await datesOf(mixed)).toEqual(mixedBefore);

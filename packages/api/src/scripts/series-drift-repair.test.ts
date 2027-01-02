@@ -151,6 +151,24 @@ describe("scheduleChanges", () => {
     ...extra,
   });
 
+  it("does not let an off-schedule exception turn a moved date into a schedule change", () => {
+    expect(
+      scheduleChanges(
+        {
+          ...monday,
+          dates: [
+            row(1, "2027-01-04"),
+            row(2, "2027-01-12"),
+            row(3, "2027-01-19", { exception: "closed" }),
+            row(4, "2027-01-25"),
+            row(5, "2027-02-01"),
+          ],
+        },
+        "2027-01-04",
+      ),
+    ).toEqual({ missing: [], offSchedule: [] });
+  });
+
   it("generates four years of dates for a series with none", () => {
     const { missing, offSchedule } = scheduleChanges(
       { ...monday, dates: [] },
@@ -555,6 +573,14 @@ describe("runRepair", () => {
     expect(repair).not.toHaveBeenCalled();
     expect(output.join("\n")).toContain(
       "2 series would change (time 2, new dates 1). 2 dates get new values.",
+    );
+  });
+
+  it("reports that --skip-ao omits AO-only differences", async () => {
+    const { deps, output } = makeDeps();
+    await runRepair({ ...defaults, skipAo: true }, deps);
+    expect(output[0]).toBe(
+      "Database f3_prod, checking series named by an approved update request, not reporting AO-only differences.",
     );
   });
 
