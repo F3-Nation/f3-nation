@@ -38,6 +38,10 @@ The following rules apply only to unprotected workouts in active series:
   Otherwise it preserves gaps and off-schedule dates through the latest workout
   or an earlier end date. An admin may have moved a workout without recording
   an exception or deleted it intentionally.
+  When an earlier end date leaves only a few scheduled dates, one or two gaps
+  can count as a reschedule, and a single off-schedule date can be left
+  active without being reported. Compare a shortened series' remaining
+  workouts with its schedule before applying.
 
 If a series needs new dates but an off-schedule workout is protected, the
 repair skips both parts of the reschedule. Review the series manually before

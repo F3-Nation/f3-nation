@@ -393,15 +393,16 @@ async function scheduledSeries(
  *   through its end date (at most four years ahead).
  * - **An earlier end date**: active dates after the series' end date are
  *   candidates for deactivation.
- * - **A schedule change** (weekday, cadence or start date): exclude exceptions,
- *   recorded moves and dates past the series' end from the off-schedule
- *   comparison. Shortening a series alone is not evidence of a new cadence.
- *   A change is inferred when at least half of the remaining active future
- *   dates (rounded down, at least two) are off schedule, or more than half
- *   of the scheduled dates through the latest date have no row. The
- *   proposed changes deactivate off-schedule dates and create dates with
- *   no row, up to the series' latest date, or for four years from a
- *   start that comes after it.
+ * - **A schedule change** (weekday, cadence or start date): inferred when at
+ *   least half of the active future dates (rounded down, at least two) are
+ *   off schedule, or more than half of the scheduled dates through the
+ *   latest date have no row. The off-schedule check leaves out exceptions,
+ *   recorded moves and dates past the series' end. Both checks stop at the
+ *   end date, so when few dates remain before it, one or two gaps can count
+ *   as a schedule change and a single off-schedule date can go unreported.
+ *   The proposed changes deactivate off-schedule dates and create dates with
+ *   no row, up to the series' latest date, or for four years from a start
+ *   that comes after it.
  *
  * A moved workout's original date counts as having a row: it is never created
  * and never counted as missing, so the move isn't undone by a duplicate.
@@ -410,10 +411,9 @@ async function scheduledSeries(
  * recorded moves, so the caller can see what a replacement would overlap. The
  * caller must hold those dates, never deactivate them.
  *
- * Without a schedule change, gaps and off-schedule dates up to the latest date
- * (or an earlier end date) are left alone, even when the end date changed: an
- * admin can move one date without an exception, and a gap may be a date
- * someone deleted.
+ * If neither check indicates a schedule change, leave gaps and off-schedule
+ * dates alone through the latest date or an earlier end date. An admin may
+ * have moved a workout without recording an exception or deleted it on purpose.
  */
 export function scheduleChanges(
   series: ScheduledSeries,
