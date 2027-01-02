@@ -1,3 +1,5 @@
+import base64
+import errno
 import json
 import logging
 import threading
@@ -5,7 +7,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.error import URLError
+from urllib.parse import parse_qs
 
 import aiohttp
 import pytest
@@ -430,7 +432,12 @@ class _FakeHttpResponse:
         ("blank_refresh", 2, None),
         ("fractional", 2, None),
         ("overflow", 2, None),
-        ("wrapped_reset", 2, None),
+        ("reset", 2, None),
+        ("dns", 1, refresh.SlackClientError),
+        ("tls", 1, refresh.SlackClientError),
+        ("proxy", 1, refresh.SlackClientError),
+        ("proxy_refused", 1, refresh.SlackClientError),
+        ("bad_request", 1, SlackTokenRotationError),
         ("truncated_twice", 2, refresh.IncompleteRotation),
         ("slow", 1, refresh.IncompleteRotation),
         ("twice_disconnected", 2, refresh.IncompleteRotation),
@@ -497,13 +504,23 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
             response._body = b"<html>private-marker"
             return response
         if len(requests) == 1:
-            if first == "wrapped_reset":
-                raise URLError(ConnectionResetError("private-marker"))
+            if first == "reset":
+                raise aiohttp.ClientOSError(errno.ECONNRESET, "private-marker")
+            if first == "dns":
+                raise aiohttp.ClientConnectorDNSError(None, OSError("private-marker"))
+            if first == "tls":
+                raise aiohttp.ClientSSLError(None, OSError("private-marker"))
+            if first == "proxy":
+                raise aiohttp.ClientProxyConnectionError(None, OSError("private-marker"))
+            if first == "proxy_refused":
+                raise aiohttp.ClientHttpProxyError(None, (), status=407, message="private-marker")
+            if first == "bad_request":
+                return _FakeHttpResponse({}, 400)
             if first == "slow":
                 time.sleep(1.6)
                 raise TimeoutError()
             if first == "bad_status":
-                raise aiohttp.ClientResponseError(None, (), status=0)
+                raise aiohttp.ClientResponseError(None, (), status=400)
             if first == "server_error":
                 return _FakeHttpResponse({}, 500)
             if first == "gateway":
@@ -558,7 +575,22 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
             assert final["retry_skipped"] == "insufficient_time"
         elif first in ("repeated", "empty_array_twice", "disconnect_then_unreadable"):
             assert final["reason"] == "unreadable"
-        elif first in ("reject_missing", "reject_blank", "rate_limit", "invalid_refresh_token"):
+        elif first in ("dns", "tls", "proxy", "proxy_refused"):
+            assert (
+                final["connection_error_type"]
+                == {
+                    "dns": "ClientConnectorDNSError",
+                    "tls": "ClientSSLError",
+                    "proxy": "ClientProxyConnectionError",
+                    "proxy_refused": "ClientHttpProxyError",
+                }[first]
+            )
+            assert "reason" not in final
+            assert "private-marker" not in str(final)
+        elif first in ("rate_limit", "bad_request"):
+            assert final["http_status"] == (429 if first == "rate_limit" else 400)
+            assert "reason" not in final
+        elif first in ("reject_missing", "reject_blank", "invalid_refresh_token"):
             assert "reason" not in final
     else:
         bot = refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=180, path="sweep")
@@ -573,6 +605,8 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
         "internal_error": "server_error",
         "fatal_error": "server_error",
         "disconnect": "transport",
+        "reset": "transport",
+        "bad_status": "unreadable",
         "disconnect_then_unreadable": "transport",
         "unreadable": "unreadable",
         "missing_refresh": "incomplete",
@@ -852,8 +886,8 @@ def test_rotated_token_refused_by_guard_leaves_row(isolated_postgres, monkeypatc
     assert "slack.token.save_refused" in _events(caplog)
 
 
-@pytest.mark.parametrize("mode", ["delayed", "trickle", "retry_trickle"])
-def test_renewal_deadline(isolated_postgres, monkeypatch, mode):
+@pytest.mark.parametrize("mode", ["delayed", "trickle", "retry_trickle", "garbled", "redirect"])
+def test_renewal_deadline(isolated_postgres, monkeypatch, caplog, mode):
     _seed(isolated_postgres, expires_in=timedelta(minutes=30))
     before = _row(isolated_postgres)
     monkeypatch.setenv(constants.SLACK_CLIENT_ID, "client-id")
@@ -862,7 +896,15 @@ def test_renewal_deadline(isolated_postgres, monkeypatch, mode):
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            requests.append(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append((self.path, self.headers, self.rfile.read(int(self.headers["Content-Length"]))))
+            if mode == "garbled" and len(requests) == 1:
+                self.wfile.write(b"garbage\r\n\r\n")
+                return
+            if mode == "redirect" and len(requests) == 1:
+                self.send_response(307)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+                return
             if mode == "retry_trickle" and len(requests) == 1:
                 time.sleep(0.8)
                 return
@@ -870,7 +912,7 @@ def test_renewal_deadline(isolated_postgres, monkeypatch, mode):
                 time.sleep(1.15)
             self.send_response(200)
             self.end_headers()
-            if mode == "delayed":
+            if mode in ("delayed", "garbled", "redirect"):
                 self.wfile.write(
                     json.dumps(
                         {
@@ -899,18 +941,40 @@ def test_renewal_deadline(isolated_postgres, monkeypatch, mode):
             rotator.client.proxy = None
             monkeypatch.setattr(refresh, "_rotator", lambda: rotator)
             start = time.monotonic()
-            if mode == "delayed":
+            if mode in ("delayed", "garbled"):
                 assert (
                     refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=180, path="test").bot_token
                     == NEW_TOKEN
                 )
-                assert decrypt_refresh_token(_row(isolated_postgres)["bot_refresh_token_encrypted"]) == NEW_REFRESH
+                row = _row(isolated_postgres)
+                assert row["bot_token"] == NEW_TOKEN
+                assert decrypt_refresh_token(row["bot_refresh_token_encrypted"]) == NEW_REFRESH
+                if mode == "garbled":
+                    [retry] = [
+                        r.json_fields
+                        for r in caplog.records
+                        if getattr(r, "json_fields", {}).get("event") == "slack.token.refresh_retry"
+                    ]
+                    assert retry["reason"] == "unreadable"
+                else:
+                    [(path, headers, body)] = requests
+                    assert path == "/oauth.v2.access"
+                    assert headers["Content-Type"] == "application/x-www-form-urlencoded"
+                    assert headers["Authorization"] == "Basic " + base64.b64encode(b"client-id:client-secret").decode()
+                    assert parse_qs(body.decode()) == {
+                        "grant_type": ["refresh_token"],
+                        "refresh_token": [STORED_REFRESH],
+                    }
+            elif mode == "redirect":
+                with pytest.raises(SlackTokenRotationError):
+                    refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=180, path="test")
+                assert _row(isolated_postgres) == before
             else:
                 with pytest.raises(refresh.IncompleteRotation):
                     refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=180, path="test")
                 assert 2.2 < time.monotonic() - start < 2.95
                 assert _row(isolated_postgres) == before
-            assert len(requests) == (2 if mode == "retry_trickle" else 1)
+            assert len(requests) == (2 if mode in ("retry_trickle", "garbled") else 1)
         finally:
             server.shutdown()
             worker.join()

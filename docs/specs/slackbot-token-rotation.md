@@ -247,11 +247,15 @@ refreshes earlier than its window.
   unchanged. GIVEN a row the newest key alone can't decrypt WHEN the CLI runs
   in check mode THEN it prints that team ID, writes nothing and exits
   non-zero.
-- **AC-20** — GIVEN a due renewal WHEN Slack rejects it or rate-limits it
-  THEN make one call. WHEN the connection breaks, the reply is unreadable,
-  or the replacement pair is incomplete and enough time remains, THEN retry
-  once. If neither call yields a complete success, preserve the row and log
-  one refresh failure. Never save a partial pair.
+- **AC-20** — GIVEN a due renewal WHEN Slack rate-limits it, returns a status
+  outside HTTP 200, 500, 502, 503 or 504, or explicitly rejects it without
+  `internal_error` or `fatal_error`, THEN make one call. DNS, TLS and proxy
+  failures also stop after one call. WHEN the connection breaks, the HTTP
+  response cannot be parsed, or a reply with one of the listed statuses is
+  unreadable, carries either of those error codes or lacks a complete
+  replacement pair on success, THEN retry once if at least one second remains.
+  If no call yields a complete success, preserve the row and log one refresh
+  failure. Never save a partial pair.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -329,7 +333,9 @@ values, refresh tokens or key material, only the team ID.
   `incomplete`, `server_error` or `transport`) before the second attempt.
 - `slack.token.refreshed`: team ID, path (`authorize`, `getter`, `sweep`).
 - `slack.token.refresh_failed`: team ID, path, error type and Slack error code when
-  available. Ambiguous failures include the reason for the final attempt.
+  available. Include `http_status` for non-200 API errors and
+  `connection_error_type` for DNS, TLS and proxy failures, never the exception
+  message. Ambiguous failures include the reason for the final attempt.
   When the deadline prevents a retry, retain the first attempt's reason and
   Slack code, if present, and include `retry_skipped: insufficient_time`. `path` is
   `save_bot_locked` when the database rejects the write or commit of an

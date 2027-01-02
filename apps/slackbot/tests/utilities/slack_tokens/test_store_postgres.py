@@ -3,7 +3,6 @@ import time
 from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import MagicMock
-from urllib.error import URLError
 
 import pytest
 from slack_bolt.authorization.authorize import InstallationStoreAuthorize
@@ -112,7 +111,12 @@ def test_find_bot_returns_stored_token_when_refresh_fails(isolated_postgres, mon
 
 
 @pytest.mark.parametrize(
-    "error, attempts", [(URLError("unreachable"), 1), (TimeoutError("timed out"), 2), (refresh.IncompleteRotation(), 2)]
+    "error, attempts",
+    [
+        (refresh.SlackClientError("unreachable"), 1),
+        (refresh.IncompleteRotation("transport"), 2),
+        (refresh.IncompleteRotation(), 2),
+    ],
 )
 def test_find_bot_returns_stored_token_when_renewal_fails(isolated_postgres, monkeypatch, error, attempts):
     _seed(isolated_postgres, expires_in=timedelta(minutes=30))

@@ -21,7 +21,6 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Iterator, Literal, Optional, Tuple
-from urllib.error import URLError
 
 import aiohttp
 from f3_data_models.models import SlackSpace
@@ -54,6 +53,12 @@ _MIN_RETRY_SECONDS = 1
 _RENEWAL_BUDGET_SECONDS = 2.5
 
 _LOCK_TIMEOUT_PGCODE = "55P03"
+
+
+class _RenewalConnectionError(SlackClientError):
+    def __init__(self, error: aiohttp.ClientError):
+        super().__init__("Slack connection failed")
+        self.connection_error_type = type(error).__name__
 
 
 class IncompleteRotation(SlackClientError):
@@ -121,8 +126,10 @@ class _RenewalClient(WebClient):
     async def _post(self, url, args):
         # A socket inactivity timeout restarts on each read. Bound headers and the entire body together.
         async with asyncio.timeout(self.deadline - time.monotonic()), aiohttp.ClientSession() as session:
+            # Let aiohttp label the form body instead of forwarding the SDK's JSON default.
+            headers = {name: value for name, value in args["headers"].items() if name.lower() != "content-type"}
             async with session.post(
-                url, data=args["params"], headers=args["headers"], proxy=self.proxy, allow_redirects=False
+                url, data=args["params"], headers=headers, proxy=self.proxy, allow_redirects=False
             ) as response:
                 if response.status not in _AMBIGUOUS_STATUSES:
                     return {"status": response.status, "headers": {}, "body": "{}"}
@@ -134,16 +141,18 @@ class _RenewalClient(WebClient):
         loop = asyncio.new_event_loop()
         try:
             response = loop.run_until_complete(self._post(url, args))
-        except (aiohttp.ClientSSLError, aiohttp.ClientConnectorDNSError, aiohttp.ClientProxyConnectionError):
-            raise SlackClientError("Slack connection failed") from None
+        except (
+            aiohttp.ClientSSLError,
+            aiohttp.ClientConnectorDNSError,
+            aiohttp.ClientProxyConnectionError,
+            aiohttp.ClientHttpProxyError,
+        ) as error:
+            raise _RenewalConnectionError(error) from None
         except (aiohttp.ClientConnectionError, TimeoutError):
             raise IncompleteRotation("transport") from None
-        except (aiohttp.ClientPayloadError, UnicodeDecodeError):
+        except (aiohttp.ClientPayloadError, aiohttp.ClientResponseError, UnicodeDecodeError):
+            # A parser error can carry status 400 even when no HTTP status arrived from Slack.
             raise IncompleteRotation("unreadable") from None
-        except aiohttp.ClientResponseError as error:
-            if not error.status:
-                raise IncompleteRotation("unreadable") from None
-            raise SlackClientError("Slack rejected renewal") from None
         except aiohttp.ClientError:
             raise SlackClientError("Slack renewal failed") from None
         finally:
@@ -204,6 +213,10 @@ def _error_fields(error: Exception) -> dict:
     """Only structured failure fields: slack_sdk messages can embed request data."""
     name = type(error).__name__
     fields = {"error_type": name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else "Exception"}
+    if isinstance(error, _RenewalConnectionError) and re.fullmatch(
+        r"[A-Za-z_][A-Za-z0-9_]{0,63}", error.connection_error_type
+    ):
+        fields["connection_error_type"] = error.connection_error_type
     if isinstance(error, IncompleteRotation):
         fields["reason"] = error.reason
         if error.server_code in _PARTIAL_SUCCESS_CODES:
@@ -214,6 +227,9 @@ def _error_fields(error: Exception) -> dict:
         fields["reason"] = reason
     api_error = error.api_error if isinstance(error, SlackTokenRotationError) else error
     if isinstance(api_error, SlackApiError):
+        status = getattr(api_error.response, "status_code", None)
+        if isinstance(status, int) and status != 200:
+            fields["http_status"] = status
         code = getattr(api_error.response, "get", lambda _key: None)("error")
         if isinstance(code, str) and re.fullmatch(r"[a-z0-9_]{1,64}", code):
             fields["error_code"] = code
@@ -453,10 +469,6 @@ def _rotate(bot: Bot, minutes: int, path: str) -> Optional[Bot]:
             server_code = error.api_error.response.get("error")
     except IncompleteRotation as error:
         reason = error.reason
-    except (ConnectionError, TimeoutError, URLError) as error:
-        if isinstance(error, URLError) and not isinstance(error.reason, (ConnectionError, TimeoutError)):
-            raise
-        reason = "transport"
 
     if time.monotonic() - started + _MIN_RETRY_SECONDS > _RENEWAL_BUDGET_SECONDS:
         raise IncompleteRotation(reason, insufficient_time=True, server_code=server_code)
