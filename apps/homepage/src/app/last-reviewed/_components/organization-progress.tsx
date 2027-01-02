@@ -4,11 +4,18 @@ import type { OrgOption } from "../_lib/types";
 import { levels } from "../_lib/url-state";
 import type { Comparison } from "../_lib/url-state";
 import { captureException } from "@acme/observability/browser";
-import { loadComparison, ApiError } from "../_lib/api";
+import { ApiError, MissingOrganizationError } from "../_lib/api";
+import type { loadComparison } from "../_lib/api";
 import { compareOrgs } from "../_lib/comparison";
 import { completion, formatReviewDate } from "../_lib/display";
 
 export interface ComparisonProps {
+  loadStandings: (
+    scope: number | null,
+    aos: boolean,
+    signal: AbortSignal,
+    refresh: boolean,
+  ) => Promise<Data>;
   scope: number | null;
   comparison: Comparison;
   threshold: string;
@@ -17,61 +24,72 @@ export interface ComparisonProps {
 }
 type Data = Awaited<ReturnType<typeof loadComparison>>;
 export function OrganizationProgress(props: ComparisonProps) {
-  const { scope, comparison } = props;
+  const { scope, comparison, loadStandings } = props;
   const needsAos = comparison.group === "ao";
-  const [data, setData] = useState<Data | "rejected" | "failed">();
+  const [data, setData] = useState<Data>();
+  const [status, setStatus] = useState<
+    "loading" | "ready" | "missing" | "failed" | "rejected"
+  >("loading");
   const [attempt, reload] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    void loadComparison(scope, needsAos, controller.signal).then(
+    void loadStandings(scope, needsAos, controller.signal, attempt > 0).then(
       (result) => {
-        if (!controller.signal.aborted) setData(result);
+        if (controller.signal.aborted) return;
+
+        setData(result);
+        setStatus("ready");
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
+        if (error instanceof MissingOrganizationError) {
+          setStatus("missing");
+          return;
+        }
         const status = error instanceof ApiError ? error.status : null;
         if (status !== 429) captureException(error);
         const rejected =
           status != null && status >= 400 && status < 500 && status !== 429;
-        setData(rejected ? "rejected" : "failed");
+        setStatus(rejected ? "rejected" : "failed");
       },
     );
     return () => controller.abort();
-  }, [scope, needsAos, attempt]);
+  }, [scope, needsAos, attempt, loadStandings]);
   function refresh() {
-    setData(undefined);
+    setStatus("loading");
     reload(attempt + 1);
   }
-  if (data === "rejected")
-    return (
-      <p role="alert">
-        The API rejected this comparison. Check the selected organization.
-      </p>
-    );
-  if (data === "failed")
-    return (
-      <p role="alert">
-        Could not load complete standings.{" "}
-        <button
-          className="font-bold text-[#c8102e] underline"
-          onClick={refresh}
-        >
-          Retry
-        </button>
-      </p>
-    );
-  return data ? (
+  if (status === "missing")
+    return <p role="alert">Organization not found or not public.</p>;
+
+  return (
     <>
-      <Standings {...props} data={data} />
-      <button
-        className="mt-3 text-sm font-bold text-[#c8102e] underline"
-        onClick={refresh}
-      >
-        Refresh standings
-      </button>
+      {data && <Standings {...props} data={data} />}
+      {status === "rejected" ? (
+        <p role="alert">
+          The API rejected this comparison, so trying again won’t help.
+          {data && " Showing the last available standings."}
+        </p>
+      ) : status === "loading" ? (
+        <p role="status">{data ? "Refreshing…" : "Loading organizations…"}</p>
+      ) : (
+        <>
+          {status === "failed" && (
+            <p role="alert">
+              {data
+                ? "Refresh failed. Showing the last available standings."
+                : "Could not load complete standings."}
+            </p>
+          )}
+          <button
+            className="mt-3 text-sm font-bold text-[#c8102e] underline"
+            onClick={refresh}
+          >
+            {status === "failed" ? "Retry" : "Refresh standings"}
+          </button>
+        </>
+      )}
     </>
-  ) : (
-    <p role="status">Loading organizations…</p>
   );
 }
 
@@ -202,7 +220,9 @@ function Standings({
             Workouts and locations are for reference only. Region-owned
             locations do not count as AO reviews.
           </p>
-          {data.workouts?.length ? (
+          {data.workouts === null ? (
+            <p role="status">Workouts could not be loaded.</p>
+          ) : data.workouts?.length ? (
             <ul className="divide-y">
               {data.workouts.map((w) => (
                 <li

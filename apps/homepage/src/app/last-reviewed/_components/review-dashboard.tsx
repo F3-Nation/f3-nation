@@ -349,12 +349,13 @@ function matchesCycle(summary: ReviewCycle, cycle: ReviewCycle) {
 }
 
 export function ReviewDashboard({
+  loadStandings,
   view,
   onPick,
   onCompare,
   cycle,
   refreshList,
-}: Pick<ComparisonProps, "onPick" | "onCompare"> & {
+}: Pick<ComparisonProps, "onPick" | "onCompare" | "loadStandings"> & {
   view: ViewState;
   cycle?: ReviewCycle;
   refreshList: () => void;
@@ -446,6 +447,7 @@ export function ReviewDashboard({
           <p>Enable “Include sub-orgs” to compare organizations.</p>
         ) : comparison && reference ? (
           <OrganizationProgress
+            loadStandings={loadStandings}
             key={String(comparison.group === "ao")}
             scope={orgId}
             comparison={comparison}

@@ -1,14 +1,20 @@
 "use client";
 
 import styles from "../banner.module.css";
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useState, useRef, useCallback } from "react";
 import { Badge } from "@acme/ui/badge";
 
 import { captureException } from "@acme/observability/browser";
 
 import type { DueRowsResponse, OrgOption, SortKey } from "../_lib/types";
+import type { ReviewOrg } from "../_lib/comparison";
 import type { ViewState } from "../_lib/url-state";
-import { ApiError, fetchDueRows, fetchOrgOption } from "../_lib/api";
+import {
+  ApiError,
+  loadComparison,
+  fetchDueRows,
+  fetchOrgOption,
+} from "../_lib/api";
 import {
   adminBaseUrl,
   adminHref,
@@ -53,7 +59,7 @@ function pageCountOf(total: number): number {
   return Math.max(1, Math.ceil(total / PAGE_SIZE));
 }
 
-/** Only the filters and sorting of the annual list identify its total. */
+/** The annual list's view without its page or the comparison, neither of which changes the total. */
 function filterKey(view: ViewState): string {
   return viewStateQuery({ ...view, comparison: undefined, page: 1 });
 }
@@ -67,6 +73,27 @@ interface Answer {
 }
 
 export function LastReviewedPage() {
+  const dashboard = useRef<HTMLElement>(null);
+  const hierarchyCache = useRef<ReviewOrg[] | null>(null);
+  const loadStandings = useCallback(
+    async (
+      scope: number | null,
+      aos: boolean,
+      signal: AbortSignal,
+      refresh: boolean,
+    ) => {
+      if (refresh) hierarchyCache.current = null;
+      const result = await loadComparison(
+        scope,
+        aos,
+        signal,
+        hierarchyCache.current,
+      );
+      if (!signal.aborted) hierarchyCache.current = result.regions;
+      return result;
+    },
+    [],
+  );
   const [urlView, setView] = useViewState();
   // Until the URL is read (the prerender and first hydration), show the default
   // view but fetch nothing.
@@ -275,14 +302,20 @@ export function LastReviewedPage() {
         </div>
       )}
       {urlView && (
-        <ReviewDashboard
-          cycle={lastAnswer?.data}
-          refreshList={refreshList}
-          key={`${orgId}:${view.includeDescendants}`}
-          view={view}
-          onPick={pickOrg}
-          onCompare={(comparison) => setView({ ...view, comparison })}
-        />
+        <section ref={dashboard} tabIndex={-1} aria-label="Review dashboard">
+          <ReviewDashboard
+            loadStandings={loadStandings}
+            cycle={lastAnswer?.data}
+            refreshList={refreshList}
+            key={`${orgId}:${view.includeDescendants}`}
+            view={view}
+            onPick={(org) => {
+              pickOrg(org);
+              dashboard.current?.focus();
+            }}
+            onCompare={(comparison) => setView({ ...view, comparison })}
+          />
+        </section>
       )}
       <section
         id="records"

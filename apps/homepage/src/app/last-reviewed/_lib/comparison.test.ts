@@ -96,7 +96,7 @@ it("uses the AO's own date and real ancestor path", () => {
   });
   expect(compareOrgs(data, 9, "ao", "2026-01-01").qualifying).toBe(1);
   expect(() => compareOrgs(data.slice(1), 4, "region", "2026-01-01")).toThrow(
-    "Incomplete",
+    "Incomplete organization hierarchy: org 2, missing parent 1",
   );
 });
 

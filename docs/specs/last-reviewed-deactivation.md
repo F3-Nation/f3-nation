@@ -294,7 +294,10 @@ suggest trying again; a rate-limited one does, and isn't reported.
   incomplete groups before paging. These controls never narrow the total.
 - **AC-33** — Show loading, empty and retry states. Withhold comparisons if
   a page fails, IDs repeat, totals change during pagination or an ancestor
-  is missing. Other dashboard views remain usable.
+  is missing. A failed refresh may retain the last complete standings for
+  the same scope with a visible warning. If only the reference workout list
+  fails, keep the AO's review date and status visible and mark the workouts
+  unavailable rather than empty. Other dashboard views remain usable.
 
 ## 5. Roles & authorization (RBAC)
 

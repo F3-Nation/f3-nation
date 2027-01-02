@@ -1,3 +1,4 @@
+import { captureException } from "@acme/observability/browser";
 import { hierarchy } from "./comparison";
 import type { ReviewOrg } from "./comparison";
 import { OrgType } from "@acme/shared/app/enums";
@@ -153,9 +154,14 @@ async function allPages<T extends { id: number }>(
     const { rows, total } = await read(page);
     expected ??= total;
     if (total !== expected || rows.length !== Math.min(100, total - items.size))
-      throw new Error("Incomplete page");
+      throw new Error(
+        `Incomplete page ${page}: expected ${Math.min(100, expected - items.size)} rows of ${expected}, received ${rows.length} of ${total}`,
+      );
     for (const item of rows) {
-      if (items.has(item.id)) throw new Error("Incomplete results");
+      if (items.has(item.id))
+        throw new Error(
+          `Incomplete results: repeated ID ${item.id} on page ${page}`,
+        );
       items.set(item.id, item);
     }
     if (items.size === total) return [...items.values()];
@@ -207,15 +213,21 @@ export async function fetchWorkouts(id: number, signal: AbortSignal) {
   return events.filter((event) => event.isActive && !event.isPrivate);
 }
 
+export class MissingOrganizationError extends Error {}
+
 export async function loadComparison(
   scope: number | null,
   includeAos: boolean,
   signal: AbortSignal,
+  cached: ReviewOrg[] | null = null,
 ) {
-  const orgs = await fetchReviewOrgs(
-    ["nation", "sector", "territory", "area", "region"],
-    signal,
-  );
+  const regions =
+    cached ??
+    (await fetchReviewOrgs(
+      ["nation", "sector", "territory", "area", "region"],
+      signal,
+    ));
+  const orgs = [...regions];
   const selected = orgs.find((org) => org.id === scope);
   if (scope !== null && !selected) {
     const { org } = await apiGet<{ org: ReviewOrg | null }>(
@@ -223,15 +235,20 @@ export async function loadComparison(
       new URLSearchParams(),
       signal,
     );
-    if (org?.orgType !== "ao" || org.id !== scope)
-      throw new Error("Incomplete organization selection");
+    if (org === null) throw new MissingOrganizationError();
+    if (org.orgType !== "ao" || org.id !== scope)
+      throw new Error(`Incomplete organization selection: ${scope}`);
     orgs.push(org);
     hierarchy(orgs, scope);
-    return {
-      orgs,
-      selected: org,
-      workouts: await fetchWorkouts(scope, signal),
-    };
+    const workouts = await fetchWorkouts(scope, signal).catch(
+      (error: unknown) => {
+        if (signal.aborted) throw error;
+        if (!(error instanceof ApiError && error.status === 429))
+          captureException(error);
+        return null;
+      },
+    );
+    return { regions, orgs, selected: org, workouts };
   }
   if (includeAos || selected?.orgType === "region") {
     if (scope === null) {
@@ -250,5 +267,5 @@ export async function loadComparison(
     }
   }
   hierarchy(orgs, scope);
-  return { orgs, selected };
+  return { regions, orgs, selected };
 }

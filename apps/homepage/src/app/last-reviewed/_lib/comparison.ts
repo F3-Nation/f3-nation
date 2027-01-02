@@ -9,14 +9,16 @@ export interface ReviewOrg extends OrgOption {
 export function hierarchy(orgs: ReviewOrg[], scope: number | null) {
   const index = new Map(orgs.map((o) => [o.id, o]));
   if (index.size !== orgs.length)
-    throw new Error("Incomplete organization hierarchy");
+    throw new Error("Incomplete organization hierarchy: duplicate ID");
   function path(org: ReviewOrg) {
     const chain = [org];
     let parent = org.parentId;
     while (parent != null) {
       const next = index.get(parent);
       if (!next || chain.includes(next))
-        throw new Error("Incomplete organization hierarchy");
+        throw new Error(
+          `Incomplete organization hierarchy: org ${org.id}, ${next ? "cycle at" : "missing"} parent ${parent}`,
+        );
       chain.push(next);
       parent = next.parentId;
     }

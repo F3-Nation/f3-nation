@@ -7,6 +7,7 @@ import {
   fetchReviewOrgs,
   fetchWorkouts,
   loadComparison,
+  MissingOrganizationError,
 } from "./api";
 import { PAGE_SIZE } from "./types";
 import { DEFAULT_VIEW } from "./url-state";
@@ -339,7 +340,20 @@ it("fetches an AO directly, rejecting missing orgs or a broken parent chain", as
     workouts: [],
     orgs: [region, ao],
   });
-  for (const item of [null, region, { ...ao, parentId: 44 }]) {
+  const controller = new AbortController();
+  const cancelled = new Error("cancelled");
+  respond(ao).mockImplementationOnce(() => {
+    controller.abort();
+    return Promise.reject(cancelled);
+  });
+  await expect(loadComparison(3, false, controller.signal)).rejects.toBe(
+    cancelled,
+  );
+  respond(null);
+  await expect(loadComparison(3, false, signal)).rejects.toBeInstanceOf(
+    MissingOrganizationError,
+  );
+  for (const item of [region, { ...ao, parentId: 44 }]) {
     respond(item);
     await expect(loadComparison(3, false, signal)).rejects.toThrow(
       "Incomplete",

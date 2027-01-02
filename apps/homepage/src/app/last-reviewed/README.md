@@ -30,10 +30,15 @@ search, sort, incomplete filter and pagination stay local to the view.
 - `GET /v1/org/id/{id}`: the name of the org a shared link names
 
 By organization reads paged `GET /v1/org` results for the hierarchy and
-review dates. It requests AOs only for AO comparisons and uses
-`GET /v1/event?aoIds=…` for the selected AO’s public workout list.
-These pages are separate reads, not a single database snapshot. Refresh
-standings to reload them. The comparison cutoff never changes the annual list.
+review dates. It requests AOs only when grouping by AO or when a region is
+selected. For a selected AO, it reads the record itself, with its parent and
+review date, from `GET /v1/org/id/{id}`, and its public workout list from
+`GET /v1/event?aoIds=…`.
+
+The page reuses the national hierarchy across drill-downs until refresh or
+retry. Pages are separate reads, not a single database snapshot. A replacement
+between reads can go undetected if the count stays the same and IDs remain
+distinct. Refresh standings to reload the hierarchy and selected data. The comparison cutoff never changes the annual list.
 
 The dashboard refreshes independently of the list so unavailable history
 does not block review. Both summaries follow the org and sub-org selection,

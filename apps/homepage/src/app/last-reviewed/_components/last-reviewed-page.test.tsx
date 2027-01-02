@@ -1271,6 +1271,64 @@ const hierarchyPage = { orgs: tree, total: tree.length };
 function choose(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
+it("ranks groups by percentage, not count, with empty groups last", async () => {
+  setUrl("?view=org");
+  const org = (
+    id: number,
+    name: string,
+    orgType: string,
+    parentId: number | null,
+    lastAnnualReview: string | null = null,
+  ) => ({ id, name, orgType, parentId, lastAnnualReview });
+  const orgs = [
+    org(1, "Aardvark", "sector", null),
+    org(2, "Big", "sector", null),
+    org(3, "Small", "sector", null),
+    org(4, "R1", "region", 2, "2026-02-01"),
+    org(5, "R2", "region", 2, "2026-02-01"),
+    org(6, "R3", "region", 2),
+    org(7, "R4", "region", 2),
+    org(8, "R5", "region", 3, "2026-02-01"),
+  ];
+  mockApi({ orgSearch: () => ({ orgs, total: orgs.length }) });
+  render(<LastReviewedPage />);
+  const list = await screen.findByRole("list", {
+    name: "Organization standings",
+  });
+  const names = () =>
+    within(list)
+      .getAllByRole("button")
+      .map((b) => /Aardvark|Big|Small/.exec(b.textContent)?.[0]);
+  expect(names()).toEqual(["Small", "Big", "Aardvark"]);
+  choose("Sort standings", "lowest");
+  expect(names()).toEqual(["Big", "Small", "Aardvark"]);
+});
+
+it("keeps the annual list's sort, page and total while comparing", async () => {
+  setUrl("?sort=name&page=2");
+  mockApi({
+    orgSearch: () => hierarchyPage,
+    dueRows: () => dueResponse({ total: 670, rows: [row({})] }),
+  });
+  render(<LastReviewedPage />);
+  await screen.findByText("Page 2 of 7 · 670 rows");
+  fireEvent.click(screen.getByText("By organization"));
+  await screen.findByLabelText("Group by");
+  choose("Review cutoff", "dec");
+  expect(screen.getByText("Page 2 of 7 · 670 rows")).toBeTruthy();
+  expect(window.location.search).toBe("?sort=name&page=2&view=org&since=dec");
+});
+
+it("offers a retry and reports a server error", async () => {
+  setUrl("?view=org");
+  mockApi({ orgSearch: () => 500 });
+  render(<LastReviewedPage />);
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(captureException).toHaveBeenCalledWith(
+    expect.objectContaining({ status: 500 }),
+  );
+});
+
 it("loads Sectors on demand, keeps skipped records in totals and leaves annual rows unchanged", async () => {
   const orgSearch = vi.fn(() => hierarchyPage);
   const dueRows = vi.fn(() => dueResponse());
@@ -1432,7 +1490,7 @@ it("ignores campaign parameters after rollover and defaults invalid groupings to
 
 it("discards a late load and retries rate limits without reporting them", async () => {
   setUrl("?view=org");
-  const late = deferred<typeof hierarchyPage>();
+  const late = deferred<typeof hierarchyPage | number>();
   const orgSearch = vi
     .fn()
     .mockReturnValueOnce(late.promise)
@@ -1442,7 +1500,7 @@ it("discards a late load and retries rate limits without reporting them", async 
   render(<LastReviewedPage />);
   await screen.findByText("Loading organizations…");
   fireEvent.click(screen.getByText("By type"));
-  late.resolve(hierarchyPage);
+  late.resolve(500);
   await flush();
   expect(screen.queryByLabelText("Group by")).toBeNull();
   fireEvent.click(screen.getByText("By organization"));
@@ -1547,4 +1605,127 @@ it("reports a rejected comparison without suggesting a retry", async () => {
   expect(captureException).toHaveBeenCalledWith(
     expect.objectContaining({ status: 400 }),
   );
+});
+
+it("keeps standings and controls through refresh, failure and retry", async () => {
+  setUrl("?view=org&since=dec");
+  const pending = deferred<typeof hierarchyPage>();
+  const orgSearch = vi
+    .fn()
+    .mockReturnValueOnce(hierarchyPage)
+    .mockReturnValueOnce(pending.promise)
+    .mockReturnValueOnce(500)
+    .mockReturnValue(hierarchyPage);
+  mockApi({ orgSearch });
+  render(<LastReviewedPage />);
+  const refresh = await screen.findByText("Refresh standings");
+  choose("Sort standings", "lowest");
+  choose("Find by name or parent", "south");
+  fireEvent.click(screen.getByLabelText("Incomplete only"));
+  fireEvent.click(refresh);
+  expect(screen.getByText("Refreshing…")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Southwest/ })).toBeTruthy();
+  pending.resolve(hierarchyPage);
+  await flush();
+  expect(screen.queryByText("Refreshing…")).toBeNull();
+  expect(screen.getByLabelText("Sort standings")).toHaveProperty(
+    "value",
+    "lowest",
+  );
+  expect(screen.getByLabelText("Incomplete only")).toHaveProperty(
+    "checked",
+    true,
+  );
+  fireEvent.click(screen.getByText("Refresh standings"));
+  expect(
+    await screen.findByText(/Showing the last available standings/),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Southwest/ })).toBeTruthy();
+  fireEvent.click(screen.getByText("Retry"));
+  await flush();
+  expect(screen.queryByText(/Showing the last available standings/)).toBeNull();
+  expect(screen.getByLabelText("Find by name or parent")).toHaveProperty(
+    "value",
+    "south",
+  );
+  expect(orgSearch).toHaveBeenCalledTimes(4);
+});
+
+it("reuses the hierarchy across drill-down and breadcrumbs until refresh", async () => {
+  setUrl("?view=org");
+  const orgSearch = vi.fn(() => hierarchyPage);
+  mockApi({ orgSearch });
+  render(<LastReviewedPage />);
+  const row = await screen.findByRole("button", { name: /^Southwest/ });
+  const dashboard = screen.getByRole("region", { name: "Review dashboard" });
+  row.focus();
+  fireEvent.click(row);
+  const back = await screen.findByRole("button", { name: /^F3 Nation/ });
+  expect(document.activeElement).toBe(dashboard);
+  back.focus();
+  fireEvent.click(back);
+  await screen.findByText("Sectors");
+  expect(document.activeElement).toBe(dashboard);
+  expect(orgSearch).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText("Refresh standings"));
+  await flush();
+  expect(orgSearch).toHaveBeenCalledTimes(2);
+});
+
+it("does not retry or report a missing public organization", async () => {
+  setUrl("?org=99&view=org");
+  mockApi({ orgSearch: () => hierarchyPage, orgById: () => ({ org: null }) });
+  render(<LastReviewedPage />);
+  expect(
+    await screen.findByText("Organization not found or not public."),
+  ).toBeTruthy();
+  expect(screen.queryByText("Retry")).toBeNull();
+  expect(captureException).not.toHaveBeenCalled();
+});
+
+it.each([429, 500])(
+  "keeps AO status when workouts return %i",
+  async (status) => {
+    setUrl("?org=10&view=org");
+    mockApi({
+      orgSearch: () => hierarchyPage,
+      orgById: () => ({
+        org: {
+          id: 10,
+          name: "Track",
+          orgType: "ao",
+          parentId: 4,
+          lastAnnualReview: "2026-12-15",
+        },
+      }),
+      events: () => status,
+    });
+    render(<LastReviewedPage />);
+    expect(
+      await screen.findByText("Workouts could not be loaded."),
+    ).toBeTruthy();
+    expect(screen.getByText(/Last reviewed: December 15, 2026/)).toBeTruthy();
+    expect(screen.queryByText("No active public workouts.")).toBeNull();
+    expect(captureException).toHaveBeenCalledTimes(status === 429 ? 0 : 1);
+  },
+);
+
+it("discards a late successful hierarchy rather than reusing it after cancellation", async () => {
+  setUrl("?view=org");
+  const late = deferred<typeof hierarchyPage>();
+  const orgSearch = vi
+    .fn()
+    .mockReturnValueOnce(late.promise)
+    .mockReturnValue({ orgs: [], total: 0 });
+  mockApi({ orgSearch });
+  render(<LastReviewedPage />);
+  await screen.findByText("Loading organizations…");
+  fireEvent.click(screen.getByText("By type"));
+  late.resolve(hierarchyPage);
+  await flush();
+  fireEvent.click(screen.getByText("By organization"));
+  expect(
+    await screen.findByText("No active organizations at this level."),
+  ).toBeTruthy();
+  expect(orgSearch).toHaveBeenCalledTimes(2);
 });

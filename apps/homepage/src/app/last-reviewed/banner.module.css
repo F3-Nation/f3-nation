@@ -15,7 +15,7 @@
   z-index: -1;
   background:
     linear-gradient(90deg, #000e 30%, #0007 75%),
-    url("./group.jpg") center 47% / 100vw auto no-repeat,
+    url("./group.webp") center 47% / 100vw auto no-repeat,
     black;
   filter: grayscale(1);
 }
