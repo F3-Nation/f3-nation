@@ -31,19 +31,23 @@ the users the job sends. The job decides who earned what, and the API trusts it
 ([ADR 0011](../adr/0011-award-job-decides-who-earned-what.md)). Only nation-wide
 achievements are covered; a region's own are left out.
 
-In this spec, "the award job" means the caller of these two endpoints.
+In this spec, "the award job" means the `analytics-etl award-achievements`
+command, described in [How the award job counts](#how-the-award-job-counts).
 [`award_achievements.py`](../../apps/slackbot/scripts/award_achievements.py) is a
 separate script, run only by hand: it writes awards straight to the database,
 includes regions' own achievements, and stores no source.
 
 ## 2. Context & links
 
-- Apps affected: `apps/api`, `apps/slackbot`
+- Apps affected: `apps/api`, `apps/analytics`, `apps/slackbot`
 - Key code:
   - [`packages/api/src/router/achievement.ts`](../../packages/api/src/router/achievement.ts):
     `achievement.award`, `achievement.auto` and `achievement.awardBulk`
   - [`packages/api/src/lib/achievement-period.ts`](../../packages/api/src/lib/achievement-period.ts):
     the period rule
+  - [`apps/analytics/analytics/award_achievements.py`](../../apps/analytics/analytics/award_achievements.py)
+    and [`achievements.py`](../../apps/analytics/analytics/achievements.py): the award
+    job, and how it reads a rule and counts
   - [`apps/slackbot/scripts/award_achievements.py`](../../apps/slackbot/scripts/award_achievements.py):
     the same rule for automatic awards
   - [`apps/slackbot/features/achievements.py`](../../apps/slackbot/features/achievements.py):
@@ -80,6 +84,35 @@ award saved one way blocks the other for the same period.
   2026 are both 2026 week 1, and January 1, 2027 is 2026 week 53.
 - A lifetime award is saved under one key whatever the date, so a second one is
   reported as already awarded.
+
+### How the award job counts
+
+It reads the `event_info` and `attendance_info` datasets of the current
+Analytics release, so it needs no database access.
+
+- **What counts:** actual (not planned) attendance at an active event dated today
+  or earlier in US Central time. The event doesn't need a saved backblast.
+- **Metrics:** `posts` counts events attended. `qs` counts events where the PAX
+  was the Q, not a Co-Q. `unique_aos` counts different AOs, and leaves out events
+  held at the region itself. `posts_at_ao` is `posts` with the AO named in an
+  `ao_org_id` filter.
+- **Filters:** an event counts when it matches every `include` clause and no
+  `exclude` clause. Within a clause every key must match, and a key with a list
+  matches any of its values. An empty clause or list sets no condition.
+- **Periods:** each run recomputes the current period, lifetime, and every period
+  that ended in the last 35 days, because backblasts are often saved late.
+  `--from DATE` recomputes every period that ended on or after that date instead.
+- **Old data:** the run fails and awards nobody when the current release was
+  created more than 36 hours ago. A rollback to an old release counts as old.
+- **Rules it can't read:** an achievement with a missing or unknown cadence,
+  metric, threshold or filter awards nobody and fails the run. Ignoring an unknown
+  filter would count too many events, and awards aren't taken back.
+- **Source:** new awards are saved as `auto` unless `--source backfill` is given.
+  Saving awards with `--from` requires `--source`, so a long backfill is never
+  saved as `auto` by mistake.
+- **Dry run:** `--dry-run` logs how many users met each rule and saves nothing. The
+  count includes users who already hold the award, because the API doesn't tell
+  the job who they are.
 
 ## 3. User stories
 
@@ -132,6 +165,18 @@ award saved one way blocks the other for the same period.
 - **AC-14** — GIVEN an F3 Nation admin WHEN they create an API key with
   `achievement_awards` as its only role THEN the key holds that role on F3 Nation
   and no editor or admin role.
+- **AC-15** — GIVEN a current release created more than 36 hours ago WHEN the job
+  runs THEN it fails without reading the rules or awarding anyone.
+- **AC-16** — GIVEN attendance recorded at an active event without a saved
+  backblast WHEN the job runs THEN it counts like any other.
+- **AC-17** — GIVEN posts on both sides of New Year in one ISO week, saved late,
+  WHEN the job runs within 35 days of the week's end THEN they count together in
+  one weekly award.
+- **AC-18** — GIVEN one achievement whose rule can't be read or whose awards the
+  API refuses WHEN the job runs THEN the others are still awarded and the run
+  exits non-zero.
+- **AC-19** — GIVEN `--dry-run` WHEN the job runs THEN it logs counts for each
+  achievement and sends no awards.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -152,8 +197,7 @@ can award a visitor.
 
 ## 6. Out of scope / non-goals
 
-- Working out who met an automatic achievement's rule, and checking that the
-  users the job sends met it.
+- Checking in the API that the users the job sends met the rule.
 - Automatic awards for a region's own achievements.
 - Removing an award.
 - Announcing awards saved by other API callers. The API announces nothing, so a
@@ -168,6 +212,11 @@ can award a visitor.
   with only the role can reach.
 - `packages/api/src/router/achievement-awards-role.test.ts`: who can grant and
   revoke the role, and to whom.
+- `apps/analytics/tests/test_achievements.py`: every metric, filter and cadence,
+  counted from files made with the datasets' own SQL, and every rule it refuses.
+- `apps/analytics/tests/test_award_command.py`: the command from a published
+  release to the API calls: which periods are sent, old releases, dry runs,
+  batches, and one achievement failing.
 - `apps/slackbot/tests/features/test_achievements.py`: what the form sends, who
   is announced in each announcement mode, and what a refusal shows.
 
@@ -192,3 +241,17 @@ can award a visitor.
   who submitted about failed announcements or repeat awards wasn't sent. They
   see no error, because the awards were saved. Carries the org id and
   achievement id.
+
+The award job logs counts, achievement ids, dates and the release id, never user ids
+or names:
+
+- `analytics.achievements.started` and `analytics.achievements.finished`: the
+  release, dates and options of the run, and how many achievements failed.
+- `analytics.achievements.achievement_completed`: how many users met the rule, in
+  total and per period, and, unless it's a dry run, how many were awarded, already
+  had it or were skipped.
+- `analytics.achievements.achievement_failed` (error): the reason, the API's status
+  if there was one, and how many awards were saved before it failed.
+- `analytics.achievements.release_refused`, `analytics.achievements.rules_unavailable`
+  and `analytics.achievements.achievement_not_listed` (errors): the run stopped
+  before awarding anyone.

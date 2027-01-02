@@ -26,10 +26,16 @@ tag_aggregate AS (
     FROM pg.public.event_tags_x_event_instances x
     JOIN pg.public.event_tags t ON t.id = x.event_tag_id
     GROUP BY x.event_instance_id
+),
+recorded_attendance AS (
+    SELECT event_instance_id, CAST(COUNT(*) AS INTEGER) AS attendee_count
+    FROM pg.public.attendance
+    WHERE is_planned = FALSE
+    GROUP BY event_instance_id
 )
 SELECT ei.id, ei.org_id, ei.location_id, ei.series_id, ei.highlight,
        ei.start_date, ei.end_date, ei.start_time, ei.end_time, ei.name,
-       ei.description, ei.pax_count, ei.fng_count, ei.preblast, ei.backblast,
+       ei.description, COALESCE(ei.pax_count, ra.attendee_count) AS pax_count, ei.fng_count, ei.preblast, ei.backblast,
        CAST(ei.meta AS JSON) AS meta, ei.created, ei.updated,
        e.name AS series_name, e.description AS series_description,
        o0.id AS ao_org_id, o0.name AS ao_name, o0.description AS ao_description,
@@ -62,5 +68,7 @@ LEFT JOIN pg.public.orgs o5 ON COALESCE(o4.parent_id, o3.parent_id) = o5.id AND 
 LEFT JOIN pg.public.locations l ON ei.location_id = l.id
 LEFT JOIN type_aggregate tc ON ei.id = tc.event_instance_id
 LEFT JOIN tag_aggregate ta ON ei.id = ta.event_instance_id
+LEFT JOIN recorded_attendance ra ON ei.id = ra.event_instance_id
 CROSS JOIN params p
-WHERE ei.pax_count IS NOT NULL AND ei.is_active = TRUE
+-- Attendance can be recorded without a PAX count: the API accepts either one alone.
+WHERE COALESCE(ei.pax_count, ra.attendee_count) IS NOT NULL AND ei.is_active = TRUE

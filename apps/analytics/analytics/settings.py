@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .materializations import MATERIALIZATIONS_BY_NAME, Materialization
@@ -23,6 +24,8 @@ _PRODUCER_REVISION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 APPROVED_DATABASES = {"nonprod": "f3_staging", "production": "f3_prod"}
 _ENVIRONMENT_ALIASES = {"local": "nonprod", "test": "nonprod"}
 PRODUCT_BUCKETS = {"nonprod": "f3-analytics-nonprod", "production": "f3-analytics"}
+_API_BASE_URLS = {"nonprod": "https://staging.api.f3nation.com", "production": "https://api.f3nation.com"}
+_LOCAL_API_BASE_URL = re.compile(r"^http://(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,3 +173,39 @@ class PointerSettings:
         if bucket_name != PRODUCT_BUCKETS[target_environment]:
             raise SettingsError(f"ANALYTICS_CATALOG_BUCKET does not match {target_environment}")
         return cls(environment, bucket_name, producer_revision)
+
+
+@dataclass(frozen=True, slots=True)
+class AwardSettings:
+    """Database-free configuration for the award command.
+
+    Each deployed environment has one API address, so awards worked out from nonprod data can't reach production.
+    """
+
+    environment: str
+    api_base_url: str
+    api_key: str = field(repr=False)
+
+    def target(self, materialization: Materialization) -> tuple[str, str]:
+        return materialization.target(self.environment)
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> "AwardSettings":
+        values = os.environ if environ is None else environ
+        environment = values.get("ANALYTICS_ENVIRONMENT", "").strip()
+        api_key = values.get("F3_API_KEY", "").strip()
+        api_base_url = values.get("F3_API_BASE_URL", "").strip().rstrip("/")
+        if not _ENVIRONMENT.fullmatch(environment):
+            raise SettingsError("ANALYTICS_ENVIRONMENT must be a safe token")
+        if not api_key:
+            raise SettingsError("F3_API_KEY is required")
+        if not api_key.isascii() or not api_key.isprintable():
+            raise SettingsError("F3_API_KEY must be a single line of printable characters")
+        expected = _API_BASE_URLS.get(environment)
+        if expected is not None:
+            if api_base_url not in ("", expected):
+                raise SettingsError(f"F3_API_BASE_URL does not match {environment}")
+            api_base_url = expected
+        elif not _LOCAL_API_BASE_URL.fullmatch(api_base_url):
+            raise SettingsError("F3_API_BASE_URL must be a localhost address")
+        return cls(environment, api_base_url, api_key)

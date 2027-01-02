@@ -132,7 +132,7 @@ datasets, whose inherited approved scope and detailed contracts are in
 [`pax-vault-parquet-etl.md`](./pax-vault-parquet-etl.md). The column names and order below are the exact SQL projections, also
 asserted by `tests/test_analytics_views.py`.
 
-### `event_info` — one row per active event instance with non-null `pax_count`
+### `event_info` — one row per active event instance with a PAX count or recorded attendance
 
 Columns, in order: `id`, `org_id`, `location_id`, `series_id`, `highlight`,
 `start_date`, `end_date`, `start_time`, `end_time`, `name`, `description`,
@@ -155,8 +155,11 @@ Because the sort orders differ, never pair ids with names by position.
 The region is resolved from the event AO or direct region; area is the region's
 area; territory is the area's parent when it is a territory; sector uses `territory.parent_id`, falling back to
 `area.parent_id` when there is no territory. Area and territory joins are
-org-type constrained. Rows with inactive events or null `pax_count` are
-excluded. No synthetic `refreshed_at` column is projected.
+org-type constrained. Inactive events are excluded, and so are events with
+neither a saved `pax_count` nor an actual (not planned) attendance record.
+Attendance can be recorded without a count; `pax_count` is then the number of
+actual attendance records, and `fng_count` stays null. A saved count is never
+replaced, even by a different number of records. No synthetic `refreshed_at` column is projected.
 
 ### `future_event_info` — active event instances on/after `as_of_date`, expanded by planned Q
 
@@ -197,7 +200,8 @@ Columns, in order: `q_who`, `region_name`, `ao_name`, `start_date`,
 `start_time`.
 
 Retain the supplied `pax_count IS NULL` proxy filter, plus active events with
-`start_date <= as_of_date`. The AO and its parent are ordinary inner joins on
+`start_date <= as_of_date`. An event with recorded attendance but no saved count
+is therefore in both this dataset and `event_info`. The AO and its parent are ordinary inner joins on
 `ei.org_id` and `ao.parent_id`; no `org_type` predicate validates either row as
 an AO or region. `region_name` and `ao_name` are labels from those joined rows,
 not inferred or type-checked labels. Q names include

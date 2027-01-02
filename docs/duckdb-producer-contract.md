@@ -362,9 +362,13 @@ unreleased and unconsumed; this does not mean the compatibility gate has passed.
 Its normative columns and ordering are in the [Pax Vault ETL
 specification](specs/pax-vault-parquet-etl.md#pv_attendance--one-row-per-eligible-actual-attendance-id).
 
-`event_info.v2` is an additive change: it has every `event_info.v1` column, in
-the same order and with the same types and rows, then appends `event_type_ids`
-and `event_tag_ids` (both `INTEGER[]`). Consumers must:
+`event_info.v2` has every `event_info.v1` column, in the same order and with the
+same types, then appends `event_type_ids` and `event_tag_ids` (both
+`INTEGER[]`). It can also hold events that have recorded attendance but no saved
+PAX count; their `pax_count` is the number of people recorded and their
+`fng_count` is null. Releases with the same schema version can differ in whether
+they include those events, because the version covers columns and not which rows
+qualify. Consumers must:
 
 - select columns by name, or tolerate extra trailing columns;
 - accept both `event_info.v1` and `event_info.v2` as `schemaVersion`, with their
