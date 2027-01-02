@@ -266,7 +266,7 @@ def calendar_generation(monkeypatch):
     def export(style, filename, **kwargs):
         exports.append((filename, style.data.copy()))
 
-    def run(rows, at, force=False, special_events=None):
+    def run(rows, at, force=False, special_events=None, region_name="Test region"):
         nonlocal now, pending
         pending = None
         now = at
@@ -274,7 +274,7 @@ def calendar_generation(monkeypatch):
         space.settings = deepcopy(settings)
         monkeypatch.setattr(calendar_images, "get_session", MagicMock(side_effect=[session]))
         session.query.return_value.all.side_effect = [
-            [(SimpleNamespace(id=1, name="Test region"), None, space)],
+            [(SimpleNamespace(id=1, name=region_name), None, space)],
             rows,
             [],
             *([special_events] if special_events is not None else []),
@@ -296,7 +296,6 @@ def calendar_generation(monkeypatch):
     monkeypatch.setattr(calendar_images, "DB_SCHEMA", "f3_staging")
     monkeypatch.setattr(calendar_images, "update_local_region_records", lambda: None)
     monkeypatch.setattr(calendar_images.storage.os, "remove", lambda path: None)
-    monkeypatch.setattr(pd.DataFrame, "to_csv", lambda *args, **kwargs: None)
     # An empty query still exposes its selected columns.
     event_row("Schema AO", now)
     return run, event_row, settings, session
@@ -1118,6 +1117,21 @@ def test_content_changes_invalidate_images_even_with_old_timestamps(calendar_gen
         assert image_metadata(settings, now + timedelta(hours=1))[1] != image_metadata(before, now)[1]
     assert session.commit.call_count == 2
     assert run(changed, now + timedelta(hours=2)) == []
+
+
+@pytest.mark.parametrize("region_name", ["North/South", "North South"])
+def test_region_names_with_path_characters_render_without_debug_files(
+    calendar_generation, monkeypatch, tmp_path, capsys, region_name
+):
+    run, row, settings, _ = calendar_generation
+    monkeypatch.chdir(tmp_path)
+    now = datetime(2026, 9, 30, 10)
+
+    exports = run([row("AO", now, region_name=region_name)], now, region_name=region_name)
+
+    assert len(exports) == 1
+    assert f"Running for {region_name}" in capsys.readouterr().out
+    assert not list(tmp_path.rglob("debug_*"))
 
 
 @pytest.mark.parametrize("changed_index", [0, 1, 2])
@@ -2564,46 +2578,3 @@ def test_special_events_text_handles_event_org_with_null_meta(monkeypatch):
     assert "2. *With Channel* - Wednesday, September 30 - 0700 @ Channel AO\n" in text
     assert text.count("Click here to go to the preblast thread!") == 1
     assert "slack://channel?team=T1&id=C12345&ts=1700000001.000000" in text
-
-
-def test_debug_csv_path_includes_region_id_and_replaces_separators():
-    assert calendar_images._debug_csv_path(7, "North/South", 1) == "debug_7_North_South_1.csv"
-    assert calendar_images._debug_csv_path(7, "North\\South", 1) == "debug_7_North_South_1.csv"
-
-
-def test_debug_csv_path_keeps_names_without_separators():
-    assert calendar_images._debug_csv_path(7, "North South", 1) == "debug_7_North South_1.csv"
-
-
-def test_debug_csv_path_distinguishes_regions_with_similar_names():
-    slashed = calendar_images._debug_csv_path(1, "North/South", 1)
-    underscored = calendar_images._debug_csv_path(2, "North_South", 1)
-    assert slashed != underscored
-
-
-def test_write_debug_csv_for_slashed_region_stays_in_cwd(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    df = pd.DataFrame({"ao_name": ["AO1", "AO2"]})
-
-    calendar_images._write_debug_csv(df, 7, "North/South", 1)
-
-    assert (tmp_path / "debug_7_North_South_1.csv").is_file()
-    assert not (tmp_path / "debug_North").exists()
-
-
-def test_generate_calendar_images_continues_when_debug_write_fails(calendar_generation, monkeypatch):
-    run, row, settings, _ = calendar_generation
-    now = datetime(2026, 9, 30, 10)
-    logged = MagicMock()
-    monkeypatch.setattr(calendar_images, "log_error_event", logged)
-    monkeypatch.setattr(pd.DataFrame, "to_csv", MagicMock(side_effect=OSError("no space left on device")))
-
-    exports = run([row("Synthetic AO", now)], now, force=True)
-
-    assert len(exports) == 1
-    debug_calls = [
-        call for call in logged.call_args_list if call.args[1] == "slack.calendar_images.debug_csv_write_failed"
-    ]
-    assert debug_calls
-    assert all(call.kwargs["level"] == logging.WARNING for call in debug_calls)
-    assert all("week" in call.kwargs for call in debug_calls)
