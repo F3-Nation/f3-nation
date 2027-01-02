@@ -2,6 +2,7 @@ import io
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pillow_heif
 import pytest
 import requests
 from PIL import Image
@@ -288,6 +289,15 @@ def _jpeg(width, height):
     return buffer.getvalue()
 
 
+def _heic(width, height):
+    buffer = io.BytesIO()
+    pillow_heif.from_pillow(Image.new("RGB", (width, height), (255, 0, 0))).save(buffer, format="HEIF")
+    return buffer.getvalue()
+
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
 @pytest.fixture
 def slack_downloads(monkeypatch):
     downloads = {}
@@ -414,6 +424,172 @@ def test_upload_files_to_storage_keeps_source_format_after_squaring(emulator, sl
     assert file_list == [f"{EMULATOR}/f3-public-images-staging/user-avatars/F3.png"]
     stored = Image.open(io.BytesIO(emulator.calls[0][2]["data"]))
     assert (stored.format, stored.size) == ("PNG", (30, 30))
+
+
+def test_upload_files_to_storage_converts_heic_to_png_when_png_is_enforced(emulator, slack_downloads):
+    slack_downloads["https://files.slack.com/F8"] = _heic(40, 20)
+    file = {
+        "id": "F8",
+        "filetype": "heic",
+        "mimetype": "image/heic",
+        "url_private_download": "https://files.slack.com/F8",
+    }
+
+    file_list, send_list, file_ids, low_res = helper_functions.upload_files_to_storage(
+        [file],
+        SimpleNamespace(token="xoxb"),
+        MagicMock(),
+        enforce_square=True,
+        max_height=1000,
+        bucket_name="org-logos",
+        file_name="8",
+        enforce_png=True,
+    )
+
+    assert file_list == [f"{EMULATOR}/f3-public-images-staging/org-logos/8.png"]
+    assert low_res == []
+    assert file_ids == ["F8"]
+    [(_, _, kwargs)] = emulator.calls
+    assert kwargs["params"]["name"] == "org-logos/8.png"
+    assert kwargs["headers"] == {"Content-Type": "image/png"}
+    assert kwargs["data"].startswith(PNG_SIGNATURE)
+    stored = Image.open(io.BytesIO(kwargs["data"]))
+    assert (stored.format, stored.size) == ("PNG", (40, 40))
+    assert send_list[0]["meta"] == {"filename": "8.png", "maintype": "image", "subtype": "png"}
+
+
+def test_upload_files_to_storage_converts_heic_to_png_without_flags(emulator, slack_downloads):
+    slack_downloads["https://files.slack.com/F9"] = _heic(40, 20)
+    file = {
+        "id": "F9",
+        "filetype": "heic",
+        "mimetype": "image/heic",
+        "url_private_download": "https://files.slack.com/F9",
+        "name": "IMG_0001.HEIC",
+    }
+
+    file_list, send_list, file_ids, low_res = helper_functions.upload_files_to_storage(
+        [file], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="event_instance_images"
+    )
+
+    assert file_list == [f"{EMULATOR}/f3-public-images-staging/event_instance_images/F9.png"]
+    assert low_res == []
+    assert file_ids == ["F9"]
+    [(_, _, kwargs)] = emulator.calls
+    assert kwargs["params"]["name"] == "event_instance_images/F9.png"
+    assert kwargs["headers"] == {"Content-Type": "image/png"}
+    assert kwargs["data"].startswith(PNG_SIGNATURE)
+    stored = Image.open(io.BytesIO(kwargs["data"]))
+    assert (stored.format, stored.size) == ("PNG", (40, 20))
+    assert send_list[0]["meta"] == {"filename": "F9.png", "maintype": "image", "subtype": "png"}
+
+
+def test_upload_files_to_storage_caps_heic_size_without_max_height(emulator, slack_downloads):
+    slack_downloads["https://files.slack.com/F13"] = _heic(1600, 800)
+    file = {
+        "id": "F13",
+        "filetype": "heic",
+        "mimetype": "image/heic",
+        "url_private_download": "https://files.slack.com/F13",
+    }
+
+    file_list, _, _, _ = helper_functions.upload_files_to_storage(
+        [file], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="event_instance_images"
+    )
+
+    assert file_list == [f"{EMULATOR}/f3-public-images-staging/event_instance_images/F13.png"]
+    [(_, _, kwargs)] = emulator.calls
+    stored = Image.open(io.BytesIO(kwargs["data"]))
+    expected_size = (constants.MAX_HEIC_SIZE, constants.MAX_HEIC_SIZE // 2)
+    assert (stored.format, stored.size) == ("PNG", expected_size)
+
+
+@pytest.mark.parametrize(
+    "name,filetype,mimetype",
+    [
+        ("IMG_0002.HEIF", "heif", "image/heif"),
+        ("IMG_0003.HEIC", "jpg", "image/jpeg"),
+        ("IMG_0004.jpg", "jpg", "image/heic"),
+        ("IMG_0005", "heic", "application/octet-stream"),
+        ("IMG_0006.HEIC", "png", "image/heic"),
+    ],
+)
+def test_upload_files_to_storage_converts_heic_detected_by_metadata(
+    emulator, slack_downloads, name, filetype, mimetype
+):
+    slack_downloads["https://files.slack.com/F10"] = _heic(40, 20)
+    file = {
+        "id": "F10",
+        "name": name,
+        "filetype": filetype,
+        "mimetype": mimetype,
+        "url_private_download": "https://files.slack.com/F10",
+    }
+
+    file_list, _, _, _ = helper_functions.upload_files_to_storage(
+        [file], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="event_instance_images"
+    )
+
+    assert file_list == [f"{EMULATOR}/f3-public-images-staging/event_instance_images/F10.png"]
+    [(_, _, kwargs)] = emulator.calls
+    assert kwargs["params"]["name"] == "event_instance_images/F10.png"
+    assert kwargs["headers"] == {"Content-Type": "image/png"}
+    assert kwargs["data"].startswith(PNG_SIGNATURE)
+
+
+@pytest.mark.parametrize(
+    "filetype,mimetype,kwargs",
+    [
+        ("jpg", "image/jpeg", {"enforce_png": True}),
+        ("png", "image/png", {"enforce_png": True}),
+        ("png", "image/png", {"enforce_png": True, "enforce_square": True, "max_height": 512}),
+        ("heic", "image/heic", {"enforce_png": True}),
+        ("heic", "image/heic", {}),
+    ],
+)
+def test_upload_files_to_storage_fails_unreadable_png_upload(emulator, slack_downloads, filetype, mimetype, kwargs):
+    slack_downloads["https://files.slack.com/F11"] = b"not an image"
+    logger = MagicMock()
+    file = {
+        "id": "F11",
+        "filetype": filetype,
+        "mimetype": mimetype,
+        "url_private_download": "https://files.slack.com/F11",
+    }
+
+    file_list, send_list, file_ids, low_res = helper_functions.upload_files_to_storage(
+        [file], SimpleNamespace(token="xoxb"), logger, bucket_name="event_instance_images", **kwargs
+    )
+
+    assert (file_list, send_list, low_res) == ([], [], [])
+    assert file_ids == ["F11"]
+    assert emulator.calls == []
+    errors = [call.args[0] for call in logger.error.call_args_list]
+    assert any("Error opening image" in message for message in errors)
+    assert any(
+        f"Could not convert file F11 to PNG (filetype={filetype}, mimetype={mimetype})" in message for message in errors
+    )
+
+
+def test_upload_files_to_storage_stores_unreadable_non_png_image_when_png_is_not_required(emulator, slack_downloads):
+    slack_downloads["https://files.slack.com/F12"] = b"not an image"
+    logger = MagicMock()
+    file = {
+        "id": "F12",
+        "filetype": "jpg",
+        "mimetype": "image/jpeg",
+        "url_private_download": "https://files.slack.com/F12",
+    }
+
+    file_list, _, _, _ = helper_functions.upload_files_to_storage(
+        [file], SimpleNamespace(token="xoxb"), logger, bucket_name="event_instance_images", enforce_square=True
+    )
+
+    assert file_list == [f"{EMULATOR}/f3-public-images-staging/event_instance_images/F12.jpg"]
+    [(_, _, kwargs)] = emulator.calls
+    assert kwargs["params"]["name"] == "event_instance_images/F12.jpg"
+    assert kwargs["data"] == b"not an image"
+    logger.error.assert_called_once()
 
 
 def test_upload_files_to_storage_leaves_failed_upload_out_of_results(emulator, slack_downloads):

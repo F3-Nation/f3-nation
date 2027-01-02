@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -333,6 +334,45 @@ class HandleAoAddTest(unittest.TestCase):
         call_kwargs = mock_service.update_ao.call_args[1]
         self.assertEqual(call_kwargs["ao_id"], 7)
         mock_trigger.assert_called_once()
+
+
+@pytest.mark.parametrize("metadata", ["{}", '{"ao_id": 7}'])
+@pytest.mark.parametrize(
+    ("upload_result", "warned"),
+    [
+        ((["https://example.com/logo.png"], [], ["F_LOGO"], []), False),
+        (([], [], ["F_LOGO"], []), True),
+    ],
+)
+def test_handle_ao_add_reports_logo_upload_failure(metadata, upload_result, warned):
+    client = MagicMock()
+    values = {
+        actions.CALENDAR_ADD_AO_NAME: {
+            actions.CALENDAR_ADD_AO_NAME: {"type": "plain_text_input", "value": "Synthetic AO"}
+        },
+        actions.CALENDAR_ADD_AO_LOGO: {
+            actions.CALENDAR_ADD_AO_LOGO: {"type": "file_input", "files": [{"id": "F_LOGO"}]}
+        },
+    }
+    body = {"user": {"id": "U_SYNTHETIC"}, "view": {"private_metadata": metadata, "state": {"values": values}}}
+    service = MagicMock()
+    service.create_ao.return_value = SimpleNamespace(id=99)
+    with (
+        patch("features.calendar.ao._build_ao_service", return_value=service),
+        patch("features.calendar.ao.trigger_map_revalidation"),
+        patch("features.calendar.ao.post_bot_log"),
+        patch("features.calendar.ao.upload_files_to_storage", return_value=upload_result),
+        patch("features.calendar.ao.send_error_response") as send_error,
+    ):
+        handle_ao_add(body, client, MagicMock(), {}, SimpleNamespace(org_id=10))
+    if warned:
+        send_error.assert_called_once_with(
+            body=body,
+            client=client,
+            error="The AO was saved, but the logo couldn't be uploaded. Please try again.",
+        )
+    else:
+        send_error.assert_not_called()
 
 
 class HandleAoEditDeleteTest(unittest.TestCase):

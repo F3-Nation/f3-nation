@@ -197,6 +197,18 @@ class PreblastViewsTest(unittest.TestCase):
         self.assertIsInstance(result, SdkBlockView)
         self.assertGreater(len(result.blocks), 0)
 
+    def test_both_preblast_forms_accept_heic_images(self):
+        event = _event()
+        forms = [
+            self._build_form(event),
+            PreblastViews.build_other_region_preblast_form(event, region_name="Brook", can_post=True),
+        ]
+        for form in forms:
+            block = next(
+                block for block in form.to_dict_list() if block.get("block_id") == actions.EVENT_PREBLAST_IMAGE
+            )
+            self.assertEqual(block["element"]["filetypes"], ["jpg", "jpeg", "png", "gif", "heic", "heif"])
+
     def test_build_preblast_form_orders_locations_and_preserves_initial_selection(self):
         result = PreblastViews.build_preblast_form(
             _event(location_id=1),

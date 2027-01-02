@@ -22,7 +22,7 @@ from application.location import LocationData
 from application.location.service import LocationService
 from infrastructure.api_client import get_api_ao_repository, get_api_location_repository
 from utilities.bot_logger import post_bot_log
-from utilities.builders import add_loading_form
+from utilities.builders import add_loading_form, send_error_response
 from utilities.constants import AO_SKIP_MONTHLY_SUMMARY_META_KEY
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import (
@@ -386,6 +386,7 @@ def handle_ao_add(body: dict, client: WebClient, logger: Logger, context: dict, 
         action_text = "created"
 
     file = safe_get(form_data, actions.CALENDAR_ADD_AO_LOGO, 0)
+    logo_failed = False
     if file:
         file_list, _, _, _ = upload_files_to_storage(
             files=[file],
@@ -409,6 +410,8 @@ def handle_ao_add(body: dict, client: WebClient, logger: Logger, context: dict, 
                 logo_url=logo_url,
                 clear_description=clear_description,
             )
+        else:
+            logo_failed = True
 
     trigger_map_revalidation(logger=logger, action=map_action, map_update_data=MapUpdateData(orgId=org_id))
 
@@ -418,6 +421,12 @@ def handle_ao_add(body: dict, client: WebClient, logger: Logger, context: dict, 
         else f":heavy_plus_sign: AO {action_text}: {name} by <@{slack_user_id or 'app'}>"
     )
     post_bot_log(client=client, region_record=region_record, text=action_text, logger=logger)
+    if logo_failed:
+        send_error_response(
+            body=body,
+            client=client,
+            error="The AO was saved, but the logo couldn't be uploaded. Please try again.",
+        )
 
 
 def build_ao_add_form(

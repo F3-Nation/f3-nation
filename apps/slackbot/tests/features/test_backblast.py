@@ -1428,6 +1428,147 @@ def test_edit_writes_only_newly_uploaded_photos(submission_body, posting_context
     assert fields["meta"] == expected
 
 
+@pytest.mark.parametrize(
+    ("edit", "send"),
+    [(False, "Send now"), (False, "Save and send later"), (True, "Send now")],
+)
+def test_failed_photo_upload_is_reported_to_the_submitter(submission_body, posting_context, region_record, edit, send):
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE] = {
+        actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_NEW"}]}
+    }
+    posting_context.upload_files.return_value = ([], [], ["F_NEW"], [])
+    attachments = {actions.BACKBLAST_FILE: ["old"], "files": ["old"], "file_ids": ["F_OLD"]} if edit else None
+
+    _post_scheduled_backblast(
+        submission_body, posting_context, region_record, edit=edit, send=send, attachments=attachments
+    )
+
+    [warning] = [
+        call.kwargs
+        for call in posting_context.client.chat_postMessage.call_args_list
+        if call.kwargs["channel"] == "U_TEST"
+    ]
+    assert "photo couldn't be uploaded" in warning["text"]
+
+
+def test_edit_with_failed_replacement_keeps_existing_image_and_thumbnail(
+    submission_body, posting_context, region_record
+):
+    old_image = "https://img/old.png"
+    old_thumbnail = "https://img/old_low.png"
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE] = {
+        actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_NEW"}]}
+    }
+    posting_context.upload_files.return_value = ([], [], ["F_NEW"], [])
+
+    fields = _post_scheduled_backblast(
+        submission_body,
+        posting_context,
+        region_record,
+        edit=True,
+        attachments={
+            actions.BACKBLAST_FILE: [old_image],
+            actions.BACKBLAST_FILE + "_low_rez": [old_thumbnail],
+            "files": [old_image],
+            "file_ids": ["F_OLD"],
+        },
+    )
+
+    blocks = posting_context.client.chat_update.call_args.kwargs["blocks"]
+    assert [block["image_url"] for block in blocks if block.get("type") == "image"] == [old_thumbnail]
+    [edit_button] = [
+        element
+        for block in blocks
+        if block.get("type") == "actions"
+        for element in block["elements"]
+        if element["action_id"] == actions.BACKBLAST_EDIT_BUTTON
+    ]
+    payload = json.loads(edit_button["value"])
+    assert payload[actions.BACKBLAST_FILE] == [old_image]
+    assert payload[actions.BACKBLAST_FILE + "_low_rez"] == [old_thumbnail]
+    assert payload["file_ids"] == ["F_OLD"]
+    assert fields["meta"] == {}
+
+
+def test_saved_backblast_still_finishes_when_the_photo_warning_cannot_be_sent(
+    submission_body, posting_context, region_record
+):
+    posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
+        id=12, name="Active Type", is_active=True, specific_org_id=None
+    )
+    region_record.email_enabled = 1
+    region_record.email_password = "secret"
+    region_record.postie_format = False
+    region_record.email_server = region_record.email_user = region_record.email_to = "unused"
+    region_record.email_server_port = 587
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_SEND_OPTIONS][actions.BACKBLAST_SEND_OPTIONS]["selected_option"] = {"value": "Send now"}
+    values[actions.BACKBLAST_FILE] = {actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_NEW"}]}}
+    posting_context.upload_files.return_value = ([], [], ["F_NEW"], [])
+    posted = {"channel": "C_TEST", "ts": "999.000", "message": {"blocks": [{}, {}]}}
+    warning_calls = []
+
+    def post_message(**kwargs):
+        if kwargs.get("channel") == "U_TEST":
+            warning_calls.append(kwargs)
+            raise RuntimeError("Slack is down")
+        return posted
+
+    posting_context.client.chat_postMessage.side_effect = post_message
+    logger = MagicMock()
+
+    with (
+        patch("features.backblast.sendmail") as sendmail,
+        patch("features.backblast.cross_post_downrange") as cross_post,
+        patch("features.backblast.post_bot_log") as bot_log,
+        patch.dict(os.environ, {"PASSWORD_ENCRYPT_KEY": "unused"}),
+        patch("features.backblast.Fernet"),
+    ):
+        handle_backblast_post(submission_body, posting_context.client, logger, {}, region_record)
+
+    assert len(warning_calls) == 1
+    assert "photo couldn't be uploaded" in warning_calls[0]["text"]
+    logger.warning.assert_called_once_with(
+        "slack.backblast.photo_warning_failed",
+        extra={"json_fields": {"event_instance_id": 42}},
+        exc_info=True,
+    )
+    posting_context.save.assert_called_once()
+    update = posting_context.client.chat_update.call_args.kwargs
+    assert (update["channel"], update["ts"]) == ("C_TEST", "999.000")
+    [edit_button] = [
+        element
+        for block in update["blocks"]
+        if block.get("type") == "actions"
+        for element in block["elements"]
+        if element["action_id"] == actions.BACKBLAST_EDIT_BUTTON
+    ]
+    assert json.loads(edit_button["value"])["event_instance_id"] == 42
+    sendmail.send.assert_called_once()
+    bot_log.assert_called_once()
+    cross_post.assert_called_once()
+
+
+def test_successful_photo_upload_does_not_warn(submission_body, posting_context, region_record):
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE] = {
+        actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_NEW"}]}
+    }
+    posting_context.upload_files.return_value = (
+        ["https://img/new.png"],
+        [],
+        ["F_NEW"],
+        ["https://img/new_low.png"],
+    )
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert not [
+        call
+        for call in posting_context.client.chat_postMessage.call_args_list
+        if call.kwargs.get("channel") == "U_TEST" and "photo" in (call.kwargs.get("text") or "").lower()
+    ]
+
+
 def test_custom_fields_cannot_edit_photos_or_cross_posts(submission_body, posting_context, region_record):
     for name, value in (("files", "text"), ("file_ids", None), ("downrange_posts", "text")):
         region_record.custom_fields[name] = {"name": name, "type": "Text", "enabled": True}
