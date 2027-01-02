@@ -59,6 +59,16 @@ def test_settings_menu(monkeypatch, org_id, user_id, override, no_admins, expect
         assert actions.CONFIG_USER_SETTINGS in buttons
         assert (actions.CONFIG_CALENDAR in buttons) == expect_admin
         assert buttons.count(actions.CONFIG_ACHIEVEMENTS) == int(expect_achievements)
+        headings = [
+            i
+            for i, block in enumerate(view["blocks"])
+            if block["type"] == "header" and block["text"]["text"] == "Achievement Management"
+        ]
+        assert len(headings) == int(expect_achievements)
+        if expect_achievements:
+            section = view["blocks"][headings[0] + 1]
+            assert section["type"] == "actions"
+            assert section["elements"][0]["action_id"] == actions.CONFIG_ACHIEVEMENTS
         if no_admins and org_id is not None:
             promote.assert_called_once_with(org_id, user_id)
         else:
