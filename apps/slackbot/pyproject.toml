@@ -32,7 +32,7 @@ follow_imports = "silent"
 
 [project]
 name = "f3-nation-slack-bot"
-version = "2.19.0"
+version = "2.20.0"
 description = ""
 authors = [{ name = "Evan Petzoldt", email = "evan.petzoldt@protonmail.com" }]
 readme = "README.md"

@@ -1,5 +1,31 @@
 # Changelog
 
+## [2.17.0](https://github.com/F3-Nation/f3-nation/compare/admin@2.16.0...admin@2.17.0) (2027-01-02)
+
+
+### Features
+
+* **admin,api:** remove the OAuth Clients screen and its API routes ([#2600](https://github.com/F3-Nation/f3-nation/issues/2600)) ([e5b15c0](https://github.com/F3-Nation/f3-nation/commit/e5b15c0670bd1c05d342ae09b5bafa19a464f1bd))
+* **admin:** add Default Location picker to the AO edit form ([#2502](https://github.com/F3-Nation/f3-nation/issues/2502)) ([0dcf263](https://github.com/F3-Nation/f3-nation/commit/0dcf263ac1c2a0c9e170a7fbccccc829cc5300b9))
+* **api:** add a feedback endpoint that creates a GitHub issue ([#2607](https://github.com/F3-Nation/f3-nation/issues/2607)) ([82e2391](https://github.com/F3-Nation/f3-nation/commit/82e2391fa03423e001a51e3473cf9755be81f9ed))
+* **api:** let a job read automatic achievement rules and save awards in bulk ([#2579](https://github.com/F3-Nation/f3-nation/issues/2579)) ([122f810](https://github.com/F3-Nation/f3-nation/commit/122f810d80d245850e6e8177d3278d7a0b34e0b7))
+
+
+### Bug Fixes
+
+* **validators:** show Required for an empty event category ([#2570](https://github.com/F3-Nation/f3-nation/issues/2570)) ([d66ab1b](https://github.com/F3-Nation/f3-nation/commit/d66ab1b3de3cfb772eac5aebe91ca54ce77f05af))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.6.0
+    * @acme/mail bumped to 0.2.0
+    * @acme/shared bumped to 0.12.0
+    * @acme/ui bumped to 0.3.8
+    * @acme/validators bumped to 0.9.0
+
 ## [2.16.0](https://github.com/F3-Nation/f3-nation/compare/admin@2.15.2...admin@2.16.0) (2026-12-29)
 
 

@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.19.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.18.0...pkg-db@0.19.0) (2027-01-02)
+
+
+### Features
+
+* **api,db,slackbot:** save missing-backblast dismissals through the API ([#2618](https://github.com/F3-Nation/f3-nation/issues/2618)) ([ca3bbc3](https://github.com/F3-Nation/f3-nation/commit/ca3bbc336260a038f958a0d72d75723e01c93655))
+* **api,db:** merge accounts through the API ([#2477](https://github.com/F3-Nation/f3-nation/issues/2477)) ([7e58b36](https://github.com/F3-Nation/f3-nation/commit/7e58b360076e68396bcc02114e79a86a23475651))
+* **api:** let a job read automatic achievement rules and save awards in bulk ([#2579](https://github.com/F3-Nation/f3-nation/issues/2579)) ([122f810](https://github.com/F3-Nation/f3-nation/commit/122f810d80d245850e6e8177d3278d7a0b34e0b7))
+* **db,api,shared,slackbot:** tables for account merge requests, and a block on retired emails ([#2465](https://github.com/F3-Nation/f3-nation/issues/2465)) ([db28a27](https://github.com/F3-Nation/f3-nation/commit/db28a274dbb78d25ecd4630b9172685919e66a9b))
+* **slackbot,db:** skip terminal Slack renewals until reinstall ([#2678](https://github.com/F3-Nation/f3-nation/issues/2678)) ([64c1b56](https://github.com/F3-Nation/f3-nation/commit/64c1b5622a5e87abea5842590b41ee7911161ba0))
+* **slackbot,db:** track cross-posted backblasts and Q lineups in bot tables ([#2610](https://github.com/F3-Nation/f3-nation/issues/2610)) ([2910db8](https://github.com/F3-Nation/f3-nation/commit/2910db8b95cc2258d594cefe1db40be05b747d98))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/env bumped to 0.5.0
+    * @acme/shared bumped to 0.12.0
+
 ## [0.18.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.17.0...pkg-db@0.18.0) (2026-12-29)
 
 
