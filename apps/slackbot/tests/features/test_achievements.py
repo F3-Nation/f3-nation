@@ -335,6 +335,7 @@ def test_edit_refuses_an_achievement_that_is_not_an_active_one_of_the_regions(bo
 
 
 def test_edit_refuses_a_workspace_without_a_region_even_for_a_nation_wide_achievement(bot):
+    achievements.DbManager.find_first_record.return_value.settings["org_id"] = None
     bot.submit(_form_values(), edit_id=8, org_id=None)
 
     bot.save.assert_not_called()
@@ -342,6 +343,7 @@ def test_edit_refuses_a_workspace_without_a_region_even_for_a_nation_wide_achiev
 
 
 def test_create_refuses_a_workspace_without_a_region(bot):
+    achievements.DbManager.find_first_record.return_value.settings["org_id"] = None
     bot.submit(_form_values(), org_id=None)
 
     bot.save.assert_not_called()
@@ -487,6 +489,7 @@ def test_delete_refuses_an_achievement_that_is_not_an_active_one_of_the_regions(
 
 
 def test_delete_refuses_a_workspace_without_a_region_even_for_a_nation_wide_achievement(bot):
+    achievements.DbManager.find_first_record.return_value.settings["org_id"] = None
     bot.overflow("delete_8", org_id=None)
 
     bot.deactivate.assert_not_called()
@@ -1305,6 +1308,10 @@ def test_management_views_keep_region_and_refuse_foreign_edit(bot, monkeypatch):
     achievements.handle_manage_overflow(body, client, bot.logger, {}, region)
     client.views_update.assert_not_called()
     assert bot.send_error.call_args.args[2] == achievements.NOT_REGION_ACHIEVEMENT
+    bot.logger.warning.assert_called_once_with(
+        "slackbot.achievement.edit_out_of_region",
+        extra={"json_fields": {"org_id": REGION_ID, "achievement_id": 6}},
+    )
     body["actions"] = [{"selected_option": {"value": "edit_5"}}]
     bot.stored[5].__dict__.update(
         name="Badge",
@@ -1320,3 +1327,30 @@ def test_management_views_keep_region_and_refuse_foreign_edit(bot, monkeypatch):
         "org_id": REGION_ID,
         "edit_achievement_id": 5,
     }
+
+
+def test_management_refreshes_reassigned_workspace_before_reopening(bot, monkeypatch, caplog):
+    from utilities import helper_functions
+
+    region = SimpleNamespace(org_id=REGION_ID, team_id="T_REGION")
+    space = SimpleNamespace(team_id="T_REGION", settings={"org_id": 99, "team_id": "T_REGION"})
+    monkeypatch.setattr(achievements, "ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS", [REGION_ID, 99])
+    monkeypatch.setattr(helper_functions, "REGION_RECORDS", {"T_REGION": region})
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[space]))
+    achievements.DbManager.find_first_record.side_effect = [None, space, space]
+    client = MagicMock()
+    assert achievements._management_settings(bot.request(REGION_ID), client, region) is None
+    assert "/f3-nation-settings" in bot.send_error.call_args.args[2]
+    refreshed = helper_functions.REGION_RECORDS["T_REGION"]
+    assert refreshed.org_id == 99
+    assert achievements._management_settings(bot.request(99), client, refreshed).org_id == 99
+    events = [r for r in caplog.records if r.name == achievements.__name__]
+    assert [r.message for r in events] == ["slack.achievement.workspace_changed"]
+    assert events[0].json_fields == {"team_id": "T_REGION", "cached_org_id": REGION_ID, "stored_org_id": 99}
+
+
+def test_management_denial_logs_only_workspace_and_region_ids(bot, caplog):
+    region = SimpleNamespace(org_id=REGION_ID, team_id="T_REGION")
+    assert achievements._management_settings(bot.request(99), MagicMock(), region) is None
+    assert caplog.records[-1].message == "slack.achievement.management_denied"
+    assert caplog.records[-1].json_fields == {"team_id": "T_REGION", "form_org_id": 99, "cached_org_id": REGION_ID}

@@ -63,6 +63,7 @@ from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     _parse_view_private_metadata,
     escape_mrkdwn,
+    get_stored_workspace_settings,
     get_user,
     inactive_user_names,
     listed_name,
@@ -916,7 +917,7 @@ class AchievementViews:
 # =============================================================================
 # Handler Functions
 # =============================================================================
-MANAGEMENT_DENIED = "Check your region admin access and reopen Achievement Settings."
+MANAGEMENT_DENIED = "Check your region admin access. Close this and run /f3-nation-settings again."
 
 
 def _management_settings(body: dict, client: WebClient, region: SlackSettings) -> SlackSettings | None:
@@ -939,7 +940,29 @@ def _management_settings(body: dict, client: WebClient, region: SlackSettings) -
         stored = parse_stored_settings(space, team_id)
         if stored is not None and stored.org_id == org_id:
             return stored
-    send_error_response(body, client, UNLINKED_WORKSPACE if not region.org_id else MANAGEMENT_DENIED)
+    message = UNLINKED_WORKSPACE if not region.org_id else MANAGEMENT_DENIED
+    current = get_stored_workspace_settings(team_id) if team_id and team_id == region.team_id else None
+    if current is not None and current.org_id != region.org_id:
+        getLogger(__name__).warning(
+            "slack.achievement.workspace_changed",
+            extra={
+                "json_fields": {"team_id": team_id, "cached_org_id": region.org_id, "stored_org_id": current.org_id}
+            },
+        )
+        update_local_region_records()
+        message = "Workspace settings changed. Close this and run /f3-nation-settings again."
+    else:
+        getLogger(__name__).warning(
+            "slack.achievement.management_denied",
+            extra={
+                "json_fields": {
+                    "team_id": team_id,
+                    "form_org_id": org_id if type(org_id) is int else None,
+                    "cached_org_id": region.org_id,
+                }
+            },
+        )
+    send_error_response(body, client, message)
     return None
 
 
@@ -982,6 +1005,10 @@ def handle_config_form(body: dict, client: WebClient, logger: Logger, context: d
             .update({SlackSpace.settings: patch}, synchronize_session=False)
         )
     if not saved:
+        logger.warning(
+            "slack.achievement.management_denied",
+            extra={"json_fields": {"team_id": settings.team_id, "org_id": settings.org_id}},
+        )
         send_error_response(body, client, MANAGEMENT_DENIED)
         return
     update_local_region_records()
@@ -1024,6 +1051,10 @@ def build_edit_achievement_form(
     try:
         achievement = _require_region_achievement(achievement_id, region_record.org_id)
     except AchievementRefused as error:
+        logger.warning(
+            "slackbot.achievement.edit_out_of_region",
+            extra={"json_fields": {"org_id": region_record.org_id, "achievement_id": achievement_id}},
+        )
         send_error_response(body, client, str(error))
         return
     update_view_id = add_loading_form(body, client, new_or_add="add")

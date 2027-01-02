@@ -274,6 +274,7 @@ def test_enabling_posts_keeps_concurrent_hours(workspace, times, automatic, sche
         "unlinked",
         "reassigned",
         "old_view",
+        "stale_cache",
         "excluded",
         "wrong_team",
         "lost_identity",
@@ -305,6 +306,8 @@ def test_achievement_management_rechecks_access(workspace, monkeypatch, change):
             conn.execute(update(SlackSpace).values(settings={"team_id": TEAM_ID, "org_id": 99}))
         elif change == "old_view":
             view["private_metadata"] = json.dumps({"org_id": 99})
+        elif change == "stale_cache":
+            region.org_id = 99
         elif change == "wrong_team":
             body["team"]["id"] = "T_OTHER"
         elif change == "lost_identity":
@@ -325,7 +328,13 @@ def test_achievement_management_rechecks_access(workspace, monkeypatch, change):
     key = achievements.ACHIEVEMENT_CONFIG_ENABLE
     view["state"] = {"values": {key: {key: {"type": "radio_buttons", "selected_option": {"value": "enabled"}}}}}
     body["view"] = view
-    achievements.handle_config_form(body, client, Mock(), {}, region)
+    logger = Mock()
+    achievements.handle_config_form(body, client, logger, {}, region)
+    if change == "before_write":
+        logger.warning.assert_called_once_with(
+            "slack.achievement.management_denied",
+            extra={"json_fields": {"team_id": TEAM_ID, "org_id": REGION_ID}},
+        )
     if change == "none":
         assert stored(workspace)["send_achievements"] == 1
         client.chat_postMessage.assert_not_called()
