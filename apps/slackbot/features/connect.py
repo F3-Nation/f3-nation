@@ -2,7 +2,7 @@ import os
 import re
 from logging import Logger
 
-from f3_data_models.models import Org, Org_x_SlackSpace, Role, Role_x_User_x_Org, SlackSpace
+from f3_data_models.models import Org, Org_x_SlackSpace, SlackSpace, SlackUser
 from f3_data_models.utils import DbManager
 from slack_sdk.models.blocks import (
     ActionsBlock,
@@ -23,12 +23,18 @@ from slack_sdk.models.views import View, ViewState
 from slack_sdk.web import WebClient
 
 # from features.calendar.series import create_events
+from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.api_client.refusal import describe_refusal
+from utilities.builders import send_error_response
 from utilities.constants import LOCAL_DEVELOPMENT
 from utilities.database.orm import SlackSettings
 from utilities.database.settings import settings_patch
+from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     get_region_record,
     get_user,
+    inactive_user_names,
     safe_convert,
     safe_get,
     update_local_region_records,
@@ -47,6 +53,19 @@ SEARCH_REGION = "search_region"
 MIGRATION_DATE = "connect_migration_date"
 APPROVE_CONNECTION = "approve_connection"
 DENY_CONNECTION = "deny_connection"
+APPROVER_NOT_ADMIN = (
+    "The connection wasn't approved because your F3 account isn't an admin of this region or of an organization "
+    "above it. Nothing was connected."
+)
+APPROVER_INACTIVE = "The connection wasn't approved because your F3 account isn't active. Nothing was connected."
+REQUESTER_INACTIVE = (
+    "The connection wasn't approved because the requester's F3 account isn't active. Nothing was connected. "
+    "Have them reactivate their account, then approve the request again."
+)
+APPROVAL_CONFLICT = (
+    "The connection wasn't approved because the region was being changed at the same time. Nothing was connected. "
+    "Please approve the request again."
+)
 SLACK_TEAM_ID_PATTERN = re.compile(r"T[A-Z0-9]+\Z")
 
 
@@ -104,6 +123,35 @@ def _notify_admin_request_unverified(body: dict, logger: Logger):
         )
     except Exception:
         logger.info("Could not display unverified connection request feedback")
+
+
+def grant_region_admin(region_id: int, acting_user_id: int, user_id: int) -> None:
+    """Makes the user an admin of the region through the API, on the acting user's authority. Leaves every other admin
+    alone, and succeeds if the user already is one."""
+    get_f3_api_client().patch(
+        f"/v1/org/region/{region_id}",
+        json={"admins": {"managedUserIds": [user_id], "adminUserIds": [user_id]}},
+        acting_user_id=acting_user_id,
+    )
+
+
+def claim_first_admin(region_id: int, acting_user_id: int) -> None:
+    """Makes the acting user the region's admin, and succeeds if they already are one. The API refuses with 409 if
+    someone else is, or if another change held the region too long, so a 409 doesn't prove the region has an admin."""
+    get_f3_api_client().post(f"/v1/org/region/{region_id}/first-admin", json={}, acting_user_id=acting_user_id)
+
+
+def _grant_refusal_message(error: F3ApiError, requester: SlackUser) -> str | None:
+    """Why the API refused to make the requester an admin, or None for a fault the approver can't act on."""
+    _, _, code = describe_refusal(error, {}, "")
+    if error.status_code == 401:
+        # Under the bot's own key the API refuses every approver, so the refusal says nothing about this one.
+        if not get_f3_api_client().acts_for_users:
+            return None
+        return {"UNAUTHORIZED": APPROVER_NOT_ADMIN, "ACTING_USER_INVALID": APPROVER_INACTIVE}.get(code)
+    if error.status_code == 400 and inactive_user_names([requester]):
+        return REQUESTER_INACTIVE
+    return APPROVAL_CONFLICT if error.status_code == 409 else None
 
 
 def build_connect_options_form(
@@ -245,7 +293,7 @@ def handle_existing_region_selection(
 
     if LOCAL_DEVELOPMENT:
         body["message"] = {"metadata": metadata}
-        handle_approve_connection(body, client, logger, context, region_record)
+        handle_approve_connection(body, client, logger, context, region_record, auto_approved=True)
         view: View = View(
             type="modal",
             title="Connect existing region",
@@ -362,8 +410,15 @@ def handle_new_region_creation(
 
 
 def handle_approve_connection(
-    body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
+    body: dict,
+    client: WebClient,
+    logger: Logger,
+    context: dict,
+    region_record: SlackSettings,
+    auto_approved: bool = False,
 ):
+    """``auto_approved`` is for local development, where the requester stands in for the approver."""
+    approver_workspace = region_record
     metadata = safe_get(body, "message", "metadata") or {}
     metadata = metadata.get("event_payload") or {}
     team_id = metadata.get("team_id")
@@ -391,35 +446,47 @@ def handle_approve_connection(
     org_record = DbManager.get(Org, metadata.get("region_id"))
     region_record.org_id = org_record.id
     slack_user_id = metadata.get("user_id")
-    user_id = get_user(slack_user_id, region_record, requester_client, logger).user_id
+    requester = get_user(slack_user_id, region_record, requester_client, logger)
 
-    # Connect the slack space to the new org
-    if team_id:
-        if slack_space_record:
-            connect_record = Org_x_SlackSpace(
-                org_id=org_record.id,
-                slack_space_id=slack_space_record.id,
+    # Granted before connecting, so a refused approval leaves nothing half done.
+    if not auto_approved:
+        approver = get_user(safe_get(body, "user", "id"), approver_workspace, client, logger)
+        try:
+            grant_region_admin(org_record.id, approver.user_id, requester.user_id)
+        except F3ApiError as error:
+            message = _grant_refusal_message(error, requester)
+            if message is None:
+                raise
+            _, summary, _ = describe_refusal(error, {}, "")
+            logger.warning(
+                f"slackbot.region_connection.approval_refused status={error.status_code} {summary} "
+                f"region_id={org_record.id}"
             )
-            DbManager.create_record(connect_record)
-        # Update the slack space record with the new org
-        region_record.migration_date = metadata.get("migration_date")
-        DbManager.update_records(
-            cls=SlackSpace,
-            filters=[SlackSpace.team_id == region_record.team_id],
-            fields={SlackSpace.settings: settings_patch(region_record, ["migration_date", "org_id"])},
-        )
-    # Make the current user an admin of the new org
-    admin_role_id = DbManager.find_first_record(Role, filters=[Role.name == "admin"]).id
-    try:
-        DbManager.create_record(
-            Role_x_User_x_Org(
-                user_id=user_id,
-                org_id=org_record.id,
-                role_id=admin_role_id,
-            )
-        )
-    except Exception:
-        logger.info("Requestor is already an admin of this org, skipping creation of admin role.")
+            send_error_response(body, client, message)
+            return
+
+    # Ignoring an existing link lets an approval that failed partway be retried.
+    DbManager.create_or_ignore(
+        Org_x_SlackSpace, [Org_x_SlackSpace(org_id=org_record.id, slack_space_id=slack_space_record.id)]
+    )
+    region_record.migration_date = metadata.get("migration_date")
+    DbManager.update_records(
+        cls=SlackSpace,
+        filters=[SlackSpace.team_id == region_record.team_id],
+        fields={SlackSpace.settings: settings_patch(region_record, ["migration_date", "org_id"])},
+    )
+
+    # No approver can grant the role here, so it comes from the first-admin rule, which needs the workspace connected.
+    if auto_approved:
+        # The workspace is connected whatever happens to the claim, so the cached settings must say so.
+        update_local_region_records()
+        try:
+            claim_first_admin(org_record.id, requester.user_id)
+        except F3ApiError as error:
+            if error.status_code != 409 or not get_admin_users(org_record.id, region_record.team_id):
+                raise
+            logger.warning("slackbot.region_connection.first_admin_refused status=409")
+
     # Create events from the migration date forward
     # event_records = DbManager.find_records(
     #     Event,

@@ -99,4 +99,79 @@ describe.runIf(target.sharesDatabase)("region details over REST", () => {
       .where(eq(schema.orgs.id, regionId));
     expect(stored?.description).toBe("Saved over REST");
   });
+  it("makes a member of the connected workspace the first admin of a region named in the URL", async () => {
+    const [region] = await db
+      .insert(schema.orgs)
+      .values({
+        name: `First admin ${uniqueId()}`,
+        orgType: "region",
+        parentId: (await getOrCreateF3NationOrg()).id,
+        isActive: true,
+      })
+      .returning({ id: schema.orgs.id });
+    const id = region!.id;
+    undo.push(() => db.delete(schema.orgs).where(eq(schema.orgs.id, id)));
+    const teamId = `T${uniqueId()}`;
+    const [space] = await db
+      .insert(schema.slackSpaces)
+      .values({ teamId })
+      .returning({ id: schema.slackSpaces.id });
+    undo.push(() =>
+      db
+        .delete(schema.slackSpaces)
+        .where(eq(schema.slackSpaces.teamId, teamId)),
+    );
+    await db
+      .insert(schema.orgsXSlackSpaces)
+      .values({ orgId: id, slackSpaceId: space!.id });
+    undo.push(() =>
+      db
+        .delete(schema.orgsXSlackSpaces)
+        .where(eq(schema.orgsXSlackSpaces.orgId, id)),
+    );
+    const member = await createFixtureUser({ roles: [] });
+    undo.push(member.cleanup);
+    await db.insert(schema.slackUsers).values({
+      slackId: `U${uniqueId()}`,
+      slackTeamId: teamId,
+      userId: member.userId,
+      userName: "Synthetic member",
+      email: `first-admin-${uniqueId()}@example.com`,
+      isAdmin: false,
+      isOwner: false,
+      isBot: false,
+    });
+    undo.push(() =>
+      db
+        .delete(schema.slackUsers)
+        .where(eq(schema.slackUsers.slackTeamId, teamId)),
+    );
+    undo.push(() =>
+      db
+        .delete(schema.rolesXUsersXOrg)
+        .where(eq(schema.rolesXUsersXOrg.orgId, id)),
+    );
+
+    const res = await target.invoke(
+      req(`/v1/org/region/${id}/first-admin`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          client: "characterization",
+          "acting-user-id": String(member.userId),
+          "content-type": "application/json",
+          "x-forwarded-for": "10.99.1.2",
+        },
+        body: "{}",
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ adminUserIds: [member.userId] });
+    const stored = await db
+      .select({ userId: schema.rolesXUsersXOrg.userId })
+      .from(schema.rolesXUsersXOrg)
+      .where(eq(schema.rolesXUsersXOrg.orgId, id));
+    expect(stored).toEqual([{ userId: member.userId }]);
+  });
 });

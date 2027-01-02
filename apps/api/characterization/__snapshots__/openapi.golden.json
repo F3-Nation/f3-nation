@@ -21565,6 +21565,56 @@
         ]
       }
     },
+    "/v1/org/region/{id}/first-admin": {
+      "post": {
+        "description": "Give the acting user the admin role on a region that has no admin of its own. The user needs no role, but must have a linked Slack account in a workspace connected to the region. Admins of an org above the region don't count as its own. If someone else is already its admin, returns CONFLICT and changes nothing; if the acting user already is, succeeds and changes nothing. Accepts only calls made on behalf of a user by an API key that may act for users.",
+        "operationId": "org.claimFirstAdmin",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The region's organization ID",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "adminUserIds": {
+                      "description": "Every user with the admin role on the region itself",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "adminUserIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Become a region's first admin",
+        "tags": [
+          "org"
+        ]
+      }
+    },
     "/v1/ping": {
       "get": {
         "description": "Check if the API is alive and responding. No authentication required. Useful for monitoring and testing connectivity.",

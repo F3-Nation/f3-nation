@@ -44,7 +44,9 @@ import {
 } from "../lib/move-ao-locs-to-new-region";
 import { paginationFields, resolvePagination } from "../lib/pagination";
 import {
+  claimFirstAdmin,
   regionDetailsInputSchema,
+  regionIdSchema,
   saveRegionDetails,
 } from "../lib/region-details";
 import { notifyMapDataChange } from "../lib/webhook-events";
@@ -1226,6 +1228,27 @@ export const orgRouter = {
       notifyMapDataChange({ type: "org.updated", orgId: saved.org.id });
       return saved;
     }),
+  claimFirstAdmin: protectedProcedure
+    .meta({ actsForUser: true })
+    .input(z.object({ id: regionIdSchema }))
+    .route({
+      method: "POST",
+      path: "/region/{id}/first-admin",
+      tags: ["org"],
+      summary: "Become a region's first admin",
+      description:
+        "Give the acting user the admin role on a region that has no admin of its own. The user needs no role, but must have a linked Slack account in a workspace connected to the region. " +
+        "Admins of an org above the region don't count as its own. If someone else is already its admin, returns CONFLICT and changes nothing; if the acting user already is, succeeds and changes nothing. " +
+        "Accepts only calls made on behalf of a user by an API key that may act for users.",
+    })
+    .output(
+      z.object({
+        adminUserIds: z
+          .array(z.number())
+          .describe("Every user with the admin role on the region itself"),
+      }),
+    )
+    .handler(({ context: ctx, input }) => claimFirstAdmin(ctx, input.id)),
   mine: protectedProcedure
     .route({
       method: "GET",

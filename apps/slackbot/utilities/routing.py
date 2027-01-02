@@ -191,8 +191,6 @@ ACTION_MAPPER = {
     connect.CONNECT_EXISTING_REGION: (connect.build_existing_region_form, False, False),
     connect.CREATE_NEW_REGION: (connect.build_new_region_form, False, False),
     actions.SECRET_MENU_UPDATE_CANVAS: (canvas.update_canvas, False, False),
-    actions.SECRET_MENU_MAKE_ADMIN: (db_admin.handle_make_admin, False, False),
-    actions.SECRET_MENU_MAKE_ORG: (db_admin.handle_make_org, False, False),
     actions.CALENDAR_CONFIG_GENERAL: (calendar_config.build_calendar_general_config_form, False, False),
     actions.SECRET_MENU_AO_LINEUPS: (db_admin.handle_ao_lineups, False, False),
     actions.OPEN_CALENDAR_MSG_BUTTON: (home.build_home_form, True, False),

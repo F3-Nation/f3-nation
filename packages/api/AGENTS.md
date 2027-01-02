@@ -53,6 +53,11 @@ a permission, on _some_ org. More in
 - Every read or write of a specific resource calls `checkHasRoleOnOrg` (or an
   equivalent) against the org of the **fetched DB row**, never an org id from
   input.
+- `org.claimFirstAdmin` is the one write that grants a role without checking
+  one. Instead it checks the delegation's scope, that the caller's Slack
+  workspace is connected to the region, and that the region has no admin
+  ([ADR 0012](../../docs/adr/0012-first-admin-of-a-region.md)). Don't copy the
+  pattern for another grant.
 - Declare a permission-checked endpoint's permissions once, in
   `permissionProcedure(...)`, and check the org with
   `ctx.assertPermissionsOnOrg`. The procedure writes them into the API docs;
