@@ -35,7 +35,7 @@ ALTER ROLE staging_refresh SET default_transaction_read_only = on;
 -- borrow each owning role just long enough (the pattern that set up spuds on
 -- 2026-10-07), including default privileges for ordinary tables created later.
 -- audit.enable_tracking removes history reader grants, including defaults:
--- reapply this provisioning after every migration that calls it.
+-- check effective access after migrating (docs/STAGING_REFRESH.md#check-refresh-access).
 -- A role is borrowed only if the admin login isn't already in it.
 DO $$
 DECLARE
@@ -66,8 +66,7 @@ BEGIN
     EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO staging_refresh', s);
     EXECUTE format('GRANT SELECT ON ALL SEQUENCES IN SCHEMA %I TO staging_refresh', s);
     FOREACH r IN ARRAY owners LOOP
-      -- Nice to have, not required: without it a table created later needs a re-run of
-      -- setup.sh (the refresh then stops with "permission denied" in pg_dump).
+      -- Without defaults, future objects may need individual read grants.
       BEGIN
         EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT ON TABLES TO staging_refresh', r, s);
         EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT ON SEQUENCES TO staging_refresh', r, s);

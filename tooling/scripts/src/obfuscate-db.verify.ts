@@ -1797,6 +1797,316 @@ async function verifySnapshotMode(
 
 const LOAD_DB = "f3_load_verify";
 
+async function verifyRefreshAccess(sql: postgres.Sql) {
+  const read = (stage: string) =>
+    readFileSync(
+      path.join(repoRoot, "packages/db", `refresh-access-${stage}.sql`),
+      "utf8",
+    );
+  const prod = read("prod");
+  const staging = read("staging");
+  interface Gap {
+    requirement: string;
+    object_name: string;
+    grantor: string;
+    repair: string | null;
+    undo: string | null;
+  }
+  await sql.begin(async (tx) => {
+    const checkLogin = async (state: string) => {
+      for (const query of [prod, staging]) {
+        check(
+          `a ${state} refresh login blocks readiness`,
+          (await tx.unsafe<Gap[]>(query)).some(
+            (g) =>
+              g.requirement === "REVIEW LOGIN" &&
+              g.repair === null &&
+              g.undo === null,
+          ),
+          "login requires separate review",
+        );
+      }
+    };
+    await checkLogin("missing");
+    await tx`CREATE ROLE staging_refresh NOLOGIN`;
+    await tx`CREATE TABLE public."New Table" (id serial)`;
+    await tx`GRANT SELECT ON TABLE public."New Table" TO staging_refresh`;
+    const gaps = () => tx.unsafe<Gap[]>(prod);
+    await checkLogin("disabled");
+    await tx`ALTER ROLE staging_refresh LOGIN VALID UNTIL '2000-01-01'`;
+    await checkLogin("password-expired");
+    await tx`ALTER ROLE staging_refresh VALID UNTIL 'infinity'`;
+    const absent = await gaps();
+    for (const schema of ["auth", "drizzle"]) {
+      check(
+        `missing required schema ${schema} blocks readiness`,
+        absent.some(
+          (g) =>
+            g.object_name === schema &&
+            g.requirement === "REVIEW REQUIRED SCHEMA",
+        ),
+        "optional schemas may be absent",
+      );
+    }
+    await tx`CREATE SCHEMA auth`;
+    await tx`CREATE SCHEMA drizzle`;
+    await tx`GRANT USAGE ON SCHEMA auth, drizzle TO staging_refresh`;
+    const [gap, ...others] = await gaps();
+    if (!gap?.repair || !gap.undo) throw new Error("Missing sequence repair");
+    check(
+      "only the missing sequence gets a reversible read grant",
+      !others.length &&
+        gap.object_name === 'public."New Table_id_seq"' &&
+        gap.repair ===
+          'GRANT SELECT ON SEQUENCE public."New Table_id_seq" TO staging_refresh;' &&
+        gap.undo ===
+          'REVOKE SELECT ON SEQUENCE public."New Table_id_seq" FROM staging_refresh;',
+      "table SELECT already present",
+    );
+    await tx.unsafe(gap.repair);
+    check(
+      "complete access needs no changes",
+      (await gaps()).length === 0,
+      "effective access",
+    );
+    const reviewOnly = async (query: string, requirement: string) => {
+      const rows = await tx.unsafe<Gap[]>(query);
+      check(
+        requirement,
+        rows.length === 1 &&
+          rows[0]?.requirement === requirement &&
+          rows[0].repair === null &&
+          rows[0].undo === null,
+        "no automatic changes",
+      );
+    };
+    await tx`GRANT load_verify_other TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW MEMBERSHIP");
+    await tx`REVOKE load_verify_other FROM staging_refresh`;
+    await tx`ALTER ROLE staging_refresh CREATEDB`;
+    await reviewOnly(prod, "REVIEW ROLE ATTRIBUTES");
+    await tx`ALTER ROLE staging_refresh NOCREATEDB`;
+    await tx`GRANT UPDATE (id) ON public."New Table" TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx`REVOKE UPDATE (id) ON public."New Table" FROM staging_refresh`;
+    await tx`GRANT USAGE ON SEQUENCE public."New Table_id_seq" TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx`REVOKE USAGE ON SEQUENCE public."New Table_id_seq" FROM staging_refresh`;
+    await tx`GRANT DELETE ON public."New Table" TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx`REVOKE DELETE ON public."New Table" FROM staging_refresh`;
+    await tx`GRANT TRUNCATE ON public."New Table" TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx`REVOKE TRUNCATE ON public."New Table" FROM staging_refresh`;
+    await tx`GRANT CREATE ON SCHEMA public TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx`REVOKE CREATE ON SCHEMA public FROM staging_refresh`;
+    await tx.unsafe(`GRANT CREATE ON DATABASE ${LOAD_DB} TO staging_refresh`);
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx.unsafe(
+      `REVOKE CREATE ON DATABASE ${LOAD_DB} FROM staging_refresh`,
+    );
+    for (const schema of ["identity", "slackbot", "audit", "auth"]) {
+      if (schema !== "auth") await tx`CREATE SCHEMA ${tx(schema)}`;
+      const table = tx(`${schema}.probe`);
+      await tx`CREATE TABLE ${table} (id int)`;
+      if (schema !== "auth") {
+        const rows = await gaps();
+        check(
+          `Production checks ${schema} schema and table`,
+          rows.some(
+            (g) =>
+              g.object_name === schema && g.requirement === "USAGE ON SCHEMA",
+          ) &&
+            rows.some(
+              (g) =>
+                g.object_name === `${schema}.probe` &&
+                g.requirement === "SELECT ON TABLE",
+            ),
+          "missing schema and table grants",
+        );
+      }
+      if (schema !== "audit") {
+        check(
+          `Staging checks ${schema} ownership`,
+          (await tx.unsafe<Gap[]>(staging)).some(
+            (g) =>
+              g.object_name === `${schema}.probe` &&
+              g.requirement === "REVIEW OWNERSHIP",
+          ),
+          "unowned load table",
+        );
+      }
+      await tx`DROP TABLE ${table}`;
+      if (schema !== "auth") await tx`DROP SCHEMA ${tx(schema)}`;
+    }
+    await tx.unsafe(gap.undo);
+    check(
+      "rollback preserves the table grant",
+      JSON.stringify(await gaps()) === JSON.stringify([gap]),
+      "original gaps restored",
+    );
+    await tx`CREATE SCHEMA public_history`;
+    await tx`CREATE TABLE public_history.events (id int)`;
+    const history = await gaps();
+    check(
+      "history needs both schema and table access",
+      history.some(
+        (g) =>
+          g.repair ===
+          "GRANT USAGE ON SCHEMA public_history TO staging_refresh;",
+      ) &&
+        history.some(
+          (g) =>
+            g.repair ===
+            "GRANT SELECT ON TABLE public_history.events TO staging_refresh;",
+        ),
+      "schema-only dumps still lock history tables",
+    );
+    await tx`GRANT SELECT (id) ON public_history.events TO staging_refresh`;
+    check(
+      "a table revoke would also remove prior column access",
+      (await gaps()).some(
+        (g) =>
+          g.object_name === "public_history.events" &&
+          g.repair === null &&
+          g.undo === null,
+      ),
+      "column grant requires separate review",
+    );
+    await tx`REVOKE SELECT (id) ON public_history.events FROM staging_refresh`;
+    await tx`ALTER TABLE public_history.events ENABLE ROW LEVEL SECURITY`;
+    check(
+      "row security stops automatic grant advice",
+      (await gaps()).some(
+        (g) =>
+          g.object_name === "public_history.events" &&
+          g.repair === null &&
+          g.undo === null,
+      ),
+      "a read grant alone cannot authorize the dump",
+    );
+    await tx`GRANT SELECT ON public_history.events TO staging_refresh`;
+    check(
+      "row security still requires review with SELECT",
+      (await gaps()).some(
+        (g) =>
+          g.object_name === "public_history.events" &&
+          g.requirement === "REVIEW ROW SECURITY" &&
+          g.repair === null &&
+          g.undo === null,
+      ),
+      "readable but protected",
+    );
+    await tx`SET LOCAL ROLE load_verify_other`;
+    const blocked = (await gaps()).find(
+      (g) => g.object_name === gap.object_name,
+    );
+    check(
+      "insufficient authority stops the repair",
+      blocked?.grantor === gap.grantor &&
+        blocked.repair === null &&
+        blocked.undo === null,
+      "owner identified without executable grants",
+    );
+    await tx`RESET ROLE`;
+    await tx`CREATE TABLE drizzle.__drizzle_migrations (id int)`;
+    await tx`GRANT SELECT ON drizzle.__drizzle_migrations TO staging_refresh`;
+    const missing = await tx.unsafe<Gap[]>(staging);
+    check(
+      "Staging needs CREATE and effective table ownership",
+      missing.length === 2 &&
+        missing.some((g) => g.object_name === LOAD_DB) &&
+        missing.some(
+          (g) => g.object_name === 'public."New Table"' && !g.repair,
+        ),
+      "ownership is not a table privilege",
+    );
+    const create = missing.find((g) => g.object_name === LOAD_DB);
+    if (!create?.repair || !create.undo)
+      throw new Error("Missing CREATE repair");
+    await tx.unsafe(create.repair);
+    await tx`ALTER TABLE public."New Table" OWNER TO load_verify_owner`;
+    await tx`GRANT load_verify_owner TO staging_refresh`;
+    check(
+      "Staging recognizes inherited ownership",
+      (await tx.unsafe(staging)).length === 0,
+      "no repair",
+    );
+    await tx`ALTER ROLE staging_refresh CREATEDB`;
+    await reviewOnly(staging, "REVIEW ROLE ATTRIBUTES");
+    await tx`ALTER ROLE staging_refresh NOCREATEDB`;
+    await tx`GRANT pg_read_all_data TO staging_refresh`;
+    await reviewOnly(staging, "REVIEW MEMBERSHIP");
+    await tx`REVOKE pg_read_all_data FROM staging_refresh`;
+    await tx`GRANT pg_read_all_data TO load_verify_owner`;
+    await reviewOnly(staging, "REVIEW MEMBERSHIP");
+    await tx`REVOKE pg_read_all_data FROM load_verify_owner`;
+    await tx`REVOKE USAGE ON SCHEMA drizzle FROM staging_refresh`;
+    await reviewOnly(staging, "REVIEW SCHEMA USAGE");
+    await tx`GRANT USAGE ON SCHEMA drizzle TO staging_refresh`;
+    await tx`REVOKE SELECT ON drizzle.__drizzle_migrations FROM staging_refresh`;
+    await reviewOnly(staging, "REVIEW JOURNAL SELECT");
+    await tx`CREATE TABLE drizzle.__drizzle_migrations_old (id int)`;
+    await reviewOnly(staging, "REVIEW JOURNAL SELECTION");
+    const preferred = tx(`__drizzle_migrations_${LOAD_DB}`);
+    await tx`CREATE TABLE drizzle.${preferred} (id int)`;
+    await tx`GRANT SELECT ON drizzle.${preferred} TO staging_refresh`;
+    await tx`ALTER TABLE public."New Table" ADD PRIMARY KEY (id)`;
+    await tx`CREATE SCHEMA outside_load`;
+    await tx`CREATE TABLE outside_load.child (id int REFERENCES public."New Table")`;
+    check(
+      "external referencing tables need owner rights and schema access",
+      (await tx.unsafe<Gap[]>(staging)).some(
+        (g) =>
+          g.object_name === "outside_load.child" &&
+          g.requirement === "REVIEW OWNERSHIP",
+      ),
+      "the loader drops inbound constraints",
+    );
+    await tx`ALTER TABLE outside_load.child OWNER TO load_verify_owner`;
+    await reviewOnly(staging, "REVIEW SCHEMA USAGE");
+    await tx`GRANT USAGE ON SCHEMA outside_load TO staging_refresh`;
+    await tx`CREATE SCHEMA reporting`;
+    await tx`CREATE TABLE reporting.parent (a int, b int, PRIMARY KEY (a,b))`;
+    await tx`CREATE TABLE public.extra (x int, y int, FOREIGN KEY (x,y) REFERENCES reporting.parent)`;
+    await tx`ALTER TABLE public.extra OWNER TO load_verify_owner`;
+    await tx`GRANT REFERENCES (a) ON reporting.parent TO staging_refresh`;
+    const outbound = await tx.unsafe<Gap[]>(staging);
+    check(
+      "outbound keys require parent schema access and every referenced column",
+      outbound.some(
+        (g) =>
+          g.object_name === "reporting" &&
+          g.requirement === "REVIEW SCHEMA USAGE",
+      ) &&
+        outbound.some(
+          (g) =>
+            g.object_name === "reporting.parent" &&
+            g.requirement === "REVIEW REFERENCES",
+        ),
+      "a partial column grant is insufficient",
+    );
+    await tx`GRANT USAGE ON SCHEMA reporting TO staging_refresh`;
+    await reviewOnly(staging, "REVIEW REFERENCES");
+    await tx`GRANT REFERENCES (b) ON reporting.parent TO staging_refresh`;
+    check(
+      "column REFERENCES suffices without parent ownership",
+      (await tx.unsafe(staging)).length === 0,
+      "all referenced columns",
+    );
+    await tx`REVOKE REFERENCES (a,b) ON reporting.parent FROM staging_refresh`;
+    await tx`GRANT REFERENCES ON reporting.parent TO staging_refresh`;
+    await tx.unsafe(create.undo);
+    const restored = await tx.unsafe<Gap[]>(staging);
+    check(
+      "undo removes only CREATE",
+      restored.length === 1 && restored[0]?.object_name === LOAD_DB,
+      "ownership remains",
+    );
+  });
+}
+
 /**
  * Staging's conditions in miniature: tables owned by a role that the job's
  * non-superuser login belongs to, an audit-style AFTER INSERT trigger with a
@@ -1963,6 +2273,14 @@ async function verifyLoadWithoutTriggers(): Promise<void> {
     for (const [what, setUp, undo, expected, fks] of refusals) {
       await su.unsafe(setUp);
       const message = await refusal(fks);
+      if (expected === "doesn't own lv.child") {
+        check(
+          "ownership refusal directs operators to access checks",
+          message.includes("docs/STAGING_REFRESH.md#check-refresh-access") &&
+            !message.includes("setup.sh"),
+          message,
+        );
+      }
       const kept = await state();
       const [fkLeft] = await su<{ n: number }[]>`
         SELECT count(*)::int AS n FROM pg_constraint
@@ -1977,6 +2295,7 @@ async function verifyLoadWithoutTriggers(): Promise<void> {
         `${message.slice(0, 160)}; rows ${kept.parent}/${kept.child}, FK ${fkLeft?.n === 1 ? "kept" : "dropped"}`,
       );
     }
+    await verifyRefreshAccess(su);
   } finally {
     await runner.end();
     await su.end();

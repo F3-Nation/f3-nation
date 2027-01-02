@@ -13,24 +13,22 @@
 
 **Homepage has no Staging.** Its production deploy (apps.f3nation.com) waits for a `github-pages` approval, which the Production release plan gives.
 
-Every command below is a block to copy, and every check prints `true` or `false` (`t` or `f` in `psql`). Run shell blocks from the repository root, signed in to `gcloud` and `gh`. One person, the Release lead, runs every step except the Staging refresh re-grant.
+Every command below is a block to copy, and every check prints `true` or `false` (`t` or `f` in `psql`). Run shell blocks from the repository root, signed in to `gcloud` and `gh`. The Release lead coordinates the plan. Database grants require separate authority.
 
 ## Who's who
 
-| Role            | What they do                                                                                                                                                                                                                                                                                                                                                                                                           | Person                     |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| Release lead    | Runs every step in this plan except the refresh re-grant: settings, deploy approvals, the migration and its checks, testing, and the go/no-go call                                                                                                                                                                                                                                                                     | @taterhead247 (Tackle)     |
-| Deploy approver | Only for a deploy run the Release lead started or re-ran, in an environment that blocks approving your own deployment. Any one person listed for that app                                                                                                                                                                                                                                                              | {{EACH_APP_AND_APPROVERS}} |
-| Refresh admin   | Only after a Production migration that can change the refresh login's grants (`docs/STAGING_REFRESH.md`, "Migrations that need the full setup"): re-runs the full Staging refresh setup, which re-grants the refresh job's read-only database login. An Owner of the `f3data` Google Cloud project who can read the spuds database passwords in Secret Manager (`DB_SPUDS_PASSWORD_PROD`, `DB_SPUDS_PASSWORD_STAGING`) | @dnishiyama (Spuds)        |
+| Role            | What they do                                                                                                                                              | Person                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| Release lead    | Coordinates settings, deploy approvals, the migration and its checks, testing, and the go/no-go call                                                      | @taterhead247 (Tackle)     |
+| Deploy approver | Only for a deploy run the Release lead started or re-ran, in an environment that blocks approving your own deployment. Any one person listed for that app | {{EACH_APP_AND_APPROVERS}} |
 
 <!-- Deploy approver: one line per released app whose environment in this plan's stage (for Homepage, only github-pages, in Production) has prevent_self_review on, listing its reviewers other than the Release lead; delete the row when none has. -->
-<!-- Keep the Refresh admin row only when the plan has the re-grant item. -->
 
 **Slack channel:** `#monorepo`. Announce the start there.
 
 ## Stop rule
 
-If anything under **Stop if** happens, pause and post in `#monorepo` what happened. Approve no more deployments until you've decided what to do next; ask a codeowner there when you want a second opinion.
+Except for the Staging refresh follow-up in Step 5, if anything under **Stop if** happens, pause and post in `#monorepo` what happened. Approve no more deployments until you've decided what to do next; ask a codeowner there when you want a second opinion.
 
 ---
 
@@ -54,7 +52,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   {{PROXY_COMMAND}}
   ```
 
-  Every database block in this plan connects with `psql "service={{PG_SERVICE}}"`. If `~/.pg_service.conf` has no `[{{PG_SERVICE}}]` entry yet, add one with your own read-only login, and put its password in `~/.pgpass` (`127.0.0.1:{{PROXY_PORT}}:{{DATABASE_NAME}}:<login>:<password>`, then `chmod 600 ~/.pgpass`):
+  Unless a check names another service, connect with `psql "service={{PG_SERVICE}}"`. If `~/.pg_service.conf` has no `[{{PG_SERVICE}}]` entry yet, add one with your own read-only login, and put its password in `~/.pgpass` (`127.0.0.1:{{PROXY_PORT}}:{{DATABASE_NAME}}:<login>:<password>`, then `chmod 600 ~/.pgpass`):
 
   ```ini
   [{{PG_SERVICE}}]
@@ -72,6 +70,25 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   ```
 
   - **Stop if:** the proxy exits or either line prints `false`.
+
+<!-- OPTIONAL (Production migration only): -->
+
+- [ ] **Check refresh access before making changes.** Start the Staging proxy in another terminal. Use your own read-only `staging` service for `f3_staging` at 127.0.0.1:5482. Owner: Release lead
+
+  ```bash
+  cloud-sql-proxy f3data:us-central1:f3data-nonprod --port 5482
+  ```
+
+  ```bash
+  gcloud run jobs describe f3-staging-refresh --project f3data --region us-central1 >/dev/null && echo "refresh job readable: true" || echo "refresh job readable: false"
+  if STAGING=$(psql "service=staging" -X -v ON_ERROR_STOP=1 -Atc "SELECT current_database() = 'f3_staging'") && [ "$STAGING" = t ]; then
+    echo "Staging login connects: true"
+  else
+    echo "Staging login connects: false"
+  fi
+  ```
+
+  - **Stop if:** either check is missing or false. Keep both proxies available through Step 5.
 
 <!-- OPTIONAL (Production only; one item per app in the release deployed by its stacks): -->
 
@@ -245,6 +262,62 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
   - **If it prints `false`:** start it again in its terminal, then re-run the check.
 
+<!-- OPTIONAL (Production migration only): -->
+
+- [ ] **Record the refresh image before migrating.** The migration can start an image rebuild automatically. Run from the repository root. Keep the private, release-specific record in `.personal/` through rollback. A retry reuses it; if lost after migration, stop rather than recording the new image as the old one. Stop on `false`, missing evidence or any active execution in the Cloud Run executions list (the command checks only the latest). If setup deployed a tag, match the job deployment to its successful Cloud Build by timestamp and exact tagged image. Set `VERIFIED_IMAGE` below to that build’s full pushed image digest, not the tag’s current target. Stop if the mapping is ambiguous. Never replace the baseline on retry. Owner: Release lead
+
+  ```bash
+  VERIFIED_IMAGE=paste-only-if-the-job-shows-a-tag
+  BASELINE=.personal/refresh-{{RELEASE_SHA}}.json
+  refresh_state() {
+    (set -o pipefail
+      gcloud run jobs describe f3-staging-refresh --project f3data --region us-central1 --format=json |
+        jq -ce '{
+          image: .spec.template.spec.template.spec.containers[0].image,
+          count: .status.executionCount,
+          latest: .status.latestCreatedExecution.name,
+          state: .status.latestCreatedExecution.completionStatus
+        } | select((.image | test("^[^@]+(@sha256:[0-9a-f]{64}|:[A-Za-z0-9_.-]+)$")) and
+                   (.count | type == "number") and
+                   (.count == 0 or ((.latest | type == "string") and
+                     (.state | IN("EXECUTION_SUCCEEDED","EXECUTION_FAILED","EXECUTION_CANCELLED")))))'
+    )
+  }
+  load_baseline() {
+    jq -ces 'select(length == 1) | .[0] |
+      select((.previous | test("^[^@]+@sha256:[0-9a-f]{64}$")) and
+             (.count | type == "number") and (.count == 0 or (.latest | type == "string")))' "$BASELINE"
+  }
+  record_baseline() (
+    umask 077
+    mkdir -p .personal || exit 1
+    if [ ! -e "$BASELINE" ]; then
+      state=$(refresh_state) || exit 1
+      image=$(jq -er .image <<<"$state") || exit 1
+      case "$image" in
+        *@sha256:*) previous=$image ;;
+        *)
+          printf 'Deployed tag: %s\n' "$image" >&2
+          previous=$VERIFIED_IMAGE
+          jq -en --arg image "$previous" --arg repo "${image%:*}" \
+            '($image | startswith($repo + "@sha256:")) and ($image | test("@sha256:[0-9a-f]{64}$"))' >/dev/null || exit 1 ;;
+      esac
+      set -C
+      jq -c --arg previous "$previous" '. + {previous: $previous}' <<<"$state" >"$BASELINE" || exit 1
+    fi
+    load_baseline
+  )
+  if saved=$(record_baseline); then
+    BEFORE=$saved
+    PREVIOUS_IMAGE=$(jq -r .previous <<<"$BEFORE")
+    echo "baseline recorded: true"
+    printf '%s\n' "$BEFORE"
+  else
+    echo "baseline recorded: false"
+    echo "Check job access, active executions, verified digest and private baseline file."
+  fi
+  ```
+
 <!-- OPTIONAL (only if a migration merges, moves or deletes rows): -->
 
 - [ ] **Back up the rows the migration changes,** right before it runs, so the copy holds every row it will touch: {{WHAT_IT_HOLDS}}. The file goes in `.personal/`, which git ignores; never put it in Slack or anywhere else in the repo. Run this again before every migration attempt; each run writes a new, time-stamped file. Owner: Release lead
@@ -291,6 +364,8 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   - **Expected:** every result is `t`. {{WHAT_IS_BROKEN_UNTIL_NOW_AND_FIXED_AFTER}}
   - **Stop if:** the migration shows an error, or any result is `f`.
 
+<!-- Staging migration only: -->
+
 - [ ] **Return to your branch.** Owner: Release lead
 
   ```bash
@@ -302,58 +377,35 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 - [ ] **Work through the Staging test plan, #{{TEST_PLAN_ISSUE}},** with any volunteers who claimed sections there. Owner: Release lead
   - **Watch:** keep the app error logs streaming. Post any new error not on the [known-noise list](#known-noise-ignore-these) in `#monorepo` with the time and what you were doing. {{ANYTHING_ELSE_TO_WATCH}}
 
-<!-- OPTIONAL (Production only, when there is a migration; keep the re-grant item only when a migration has needs_refresh_setup): -->
+<!-- OPTIONAL (Production migration only): -->
 
 ### Step 5: Staging refresh follow-up
 
-{{WHY: with a needs_refresh_setup migration, "<those migrations> change what the Staging refresh's login can read, so the refresh needs its login re-granted, then its image rebuilt once more after the re-grant."; otherwise "The Staging refresh image must be rebuilt so it knows this release's migrations; the migration command started that rebuild, so this checks it finished."}} These items are outside the Stop rule and don't hold up the release; if one fails, post it in `#monorepo` so the next Staging refresh waits until it's fixed.
+{{REFRESH_RISKS}} Check effective access, not just the migration text. This step does not authorize a refresh. A stop in this step holds the next Staging refresh, not this release: post it in `#monorepo` so nobody runs the refresh until it's fixed, and still return to your branch.
 
-- [ ] **Re-grant the Staging refresh login.** First stop any database proxy still running from the migration (Ctrl-C in its terminal): the setup starts its own on the same ports. The setup grants its runners again, so the list is read from the job's current runners (the members of the role the setup grants them). No `pnpm install` is needed: the image builds in Cloud Build. Owner: Refresh admin
-
-  ```bash
-  test -z "$(git status --porcelain)" && echo "clean tree: true" || echo "clean tree: false"
-  RUNNERS=$(gcloud run jobs get-iam-policy f3-staging-refresh --project f3data --region us-central1 --format=json \
-    | jq -r '[(.bindings // [])[] | select(.role == "roles/run.jobsExecutorWithOverrides") | .members[]] | join(" ")')
-  test -n "$RUNNERS" && echo "runners found: true" || echo "runners found: false"
-  ```
-
-  - **Stop if:** either line prints `false`. With no runners found, post in `#monorepo` rather than typing a list in: the setup grants exactly what it's given.
-
-  Only if both printed `true`, in the same terminal:
+- [ ] **Check both databases read-only.** Use the proxies and read-only services from Step 0. Restart any stopped proxy before checking. Owner: Release lead
 
   ```bash
-  if git fetch origin main && git switch --detach {{RELEASE_SHA}}; then
-    STAGING_REFRESH_RUNNERS="$RUNNERS" bash tooling/scripts/staging-refresh/setup.sh && OK=true || OK=false
-    git switch -
-    echo "setup ok: $OK"
+  if REPORT=$(psql "service=prod" -X -qAt -v ON_ERROR_STOP=1 -c 'BEGIN READ ONLY' \
+    -c "SELECT current_database() = 'f3_prod' AS right_database" \
+    -f packages/db/refresh-access-prod.sql -c COMMIT) && [ "$REPORT" = t ]; then
+    echo "prod access: true"
   else
-    echo "checkout ok: false"
+    echo "prod access: false"; printf '%s\n' "$REPORT"
+  fi
+  if REPORT=$(psql "service=staging" -X -qAt -v ON_ERROR_STOP=1 -c 'BEGIN READ ONLY' \
+    -c "SELECT current_database() = 'f3_staging' AS right_database" \
+    -f packages/db/refresh-access-staging.sql -c COMMIT) && [ "$REPORT" = t ]; then
+    echo "staging access: true"
+  else
+    echo "staging access: false"; printf '%s\n' "$REPORT"
   fi
   ```
 
-  - **Expected:** the setup ends with `Done. Image …` and no errors, then `setup ok: true`. The notes it prints every time (the GitHub environment and the slackbot restart) are informational once they're set up.
+  - **Expected:** both lines print `true` (right database and no gaps). Skip all grants.
+  - **Stop if:** either line is missing or false. The first report line checks the database; any further lines list object, requirement, owner, repair and inverse. Save the gaps privately. Follow `docs/STAGING_REFRESH.md#check-refresh-access`: verify the owner or grant option per object, record prior grants and the exact inverse, apply only approved missing privileges and repeat both checks. Blank repair means stop, not permission to expand access. Never use full provisioning for a grant gap.
 
-<!-- Keep exactly one of the two rebuild items: the first when the plan has the re-grant item, else the second. -->
-
-- [ ] **Rebuild the Staging refresh image once more,** after the re-grant above: the re-grant deploys an image built from its own checkout, so this rebuild from `main` must come last, even though the migration already started one. This run replaces the one the migration started, which needs no check. Anyone with write access to the repo can run it. Owner: Release lead
-
-  ```bash
-  OUT=$(gh workflow run rebuild-staging-refresh.yml -R F3-Nation/f3-nation --ref main 2>&1) && STARTED=true || STARTED=false
-  RUN=$(printf '%s' "$OUT" | grep -oE 'actions/runs/[0-9]+' | head -n 1 | cut -d/ -f3)
-  if [ "$STARTED" = false ]; then
-    echo "rebuild started: false"; printf '%s\n' "$OUT"
-  elif [ -n "$RUN" ]; then
-    gh run watch "$RUN" -R F3-Nation/f3-nation --exit-status >/dev/null 2>&1 \
-      && echo "rebuild green: true" || echo "rebuild green: false"
-  else
-    echo "run found: false"
-  fi
-  ```
-
-  - **If it prints `rebuild started: false`:** the run wasn't created; the line after it says why. Fix that and run the block again.
-  - **If it prints `run found: false`:** the run was started, but `gh` didn't print its link (older `gh` versions don't). Find it on the [workflow's Actions page](https://github.com/F3-Nation/f3-nation/actions/workflows/rebuild-staging-refresh.yml) and confirm it went green; don't start another.
-
-- [ ] **Check the Staging refresh image rebuild** that `pnpm db:migrate:prod` started after the migration. Open the [workflow's Actions page](https://github.com/F3-Nation/f3-nation/actions/workflows/rebuild-staging-refresh.yml): the newest run, started by the Release lead after the migration, must finish green. Owner: Release lead
+- [ ] **Check the Staging refresh image rebuild** that `pnpm db:migrate:prod` started after the migration. In Actions → Rebuild Staging refresh image, match the run to the migration time, actor and main commit. Stop if ambiguous or unsuccessful. Owner: Release lead
   - **If the migration printed `Couldn't start the Staging refresh image rebuild`,** or no run started after the migration: start one and watch it with the block below. Anyone with write access to the repo can run it.
 
     ```bash
@@ -370,6 +422,47 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
     ```
 
     `rebuild started: false` means no run was created (the line after it says why); `run found: false` means it started but `gh` printed no link, so check the Actions page instead of starting another.
+
+- [ ] **Verify the image without running the job.** From the repository root, set `EXPECTED_IMAGE` to the full image digest from the rebuild summary. The block reloads the private baseline, even in a new terminal. Match the deployed digest to the successful build's pushed digest and verify the execution count and latest execution are unchanged. Stop on `false`, missing evidence or a mismatch. Retain the previous digest for image-only rollback as described in `docs/STAGING_REFRESH.md#check-refresh-access`. Running the refresh requires a separate decision. Owner: Release lead
+
+  ```bash
+  EXPECTED_IMAGE=paste-the-full-image-digest-from-the-rebuild-summary
+  BASELINE=.personal/refresh-{{RELEASE_SHA}}.json
+  refresh_state() {
+    (set -o pipefail
+      gcloud run jobs describe f3-staging-refresh --project f3data --region us-central1 --format=json |
+        jq -ce '{
+          image: .spec.template.spec.template.spec.containers[0].image,
+          count: .status.executionCount,
+          latest: .status.latestCreatedExecution.name,
+          state: .status.latestCreatedExecution.completionStatus
+        } | select((.image | test("^[^@]+(@sha256:[0-9a-f]{64}|:[A-Za-z0-9_.-]+)$")) and
+                   (.count | type == "number") and
+                   (.count == 0 or ((.latest | type == "string") and
+                     (.state | IN("EXECUTION_SUCCEEDED","EXECUTION_FAILED","EXECUTION_CANCELLED")))))'
+    )
+  }
+  load_baseline() {
+    jq -ces 'select(length == 1) | .[0] |
+      select((.previous | test("^[^@]+@sha256:[0-9a-f]{64}$")) and
+             (.count | type == "number") and (.count == 0 or (.latest | type == "string")))' "$BASELINE"
+  }
+  AFTER=
+  if BEFORE=$(load_baseline) && PREVIOUS_IMAGE=$(jq -er .previous <<<"$BEFORE") && AFTER=$(refresh_state) &&
+    jq -en --argjson before "$BEFORE" --argjson after "$AFTER" --arg image "$EXPECTED_IMAGE" \
+      '($image | test("@sha256:[0-9a-f]{64}$")) and $after.image == $image and $after.count == $before.count and $after.latest == $before.latest' >/dev/null; then
+    echo "image verified and no new execution: true"
+  else
+    printf 'before:   %s\nafter:    %s\nexpected: %s\n' "${BEFORE:-missing}" "${AFTER:-lookup failed, or the latest execution is still active}" "$EXPECTED_IMAGE"
+    echo "image verified and no new execution: false"
+  fi
+  ```
+
+- [ ] **Return to your branch.** Owner: Release lead
+
+  ```bash
+  git switch -
+  ```
 
 ### Step 6: Decide whether to proceed to Production
 
