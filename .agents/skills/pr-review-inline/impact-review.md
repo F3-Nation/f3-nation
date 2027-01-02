@@ -74,7 +74,7 @@ finding, so leave it out of `OPEN_EXISTING`.
 | No label and no impact comment, and a criterion is met              | [Look for a project question](#one-question-per-project), then [ask](#ask)   | Once approved    |
 | Denied, and the author has pushed or replied since                  | [Ask again](#ask-again) with a new message                                   | No               |
 | Label, and no impact comment                                        | [Find the question](#a-question-that-went-missing)                           | Once approved    |
-| Label, and the newest impact comment has `project=`                 | [Look for the project question](#one-question-per-project) again             | Once approved    |
+| Label, and the newest one has a `project=` line but no `slack=`     | [Look for the project question](#one-question-per-project) again             | Once approved    |
 | Label, and the newest one has neither `slack=` nor `project=`       | [Find the question](#a-question-that-went-missing)                           | Once approved    |
 | Label, and the newest impact comment isn't an approval              | [Check for a decision](#check-for-a-decision). Ask again only if it says so. | Once approved    |
 | Approved, and nothing flagged has changed since the approved commit | Nothing                                                                      | Yes              |
@@ -105,9 +105,15 @@ A linked issue alone settles nothing: anyone can link one.
   [Check for a decision](#check-for-a-decision), with this PR's head as `sha` and that message as
   `slack`, add no label, and review the code.
 - **Not approved yet:** hold this PR without a second message. Unless an earlier pass did, add the
-  label and post the [PR comment](#ask) with `project=<issue or epic number>` in place of `slack=`,
-  so the hold shows on the PR and a later run knows where to look. Don't review the code. Then wait,
-  and stop once this PR is merged or closed:
+  label and post the [PR comment](#ask) without `slack=`, and with this line below its marker, so the
+  hold shows on the PR and a later run knows where to look:
+
+  ```markdown
+  <!-- pr-review-inline:project=<issue or epic number> -->
+  ```
+
+  Keep it a line of its own: other tools parse the marker's `sha=` and `slack=`. Don't review the
+  code. Then wait, and stop once this PR is merged or closed:
   - **No reaction yet:** run the [decision watch](#wait-for-a-decision) on that message, with this
     PR's number and `--timeout 7200`. On `closed`, stop. On anything else, judge this PR's current
     head against the [criteria](#what-to-flag) again, since a push can take it outside the question,
@@ -118,15 +124,16 @@ A linked issue alone settles nothing: anyone can link one.
   - **Denied, and the PR that asked is merged or closed:** nobody will call a new vote there.
     [Ask](#ask) from this PR, with the same `Covers:` line, and say what the denial asked for and
     whether this PR answers it.
+
 - **No such message, or this PR decides something it didn't ask about:** [ask](#ask).
 - **You can't tell, because there is no Slack tool or the search failed:** the decision may already
   have been made, so don't ask yet. Hold the PR as under "Not approved yet". In the report, ask the
-  reviewer to search `#codeowners` for the project's URL, and to give you the newest message's link
+  reviewer to search `#codeowners` for `Covers: #<number>`, and to give you the newest message's link
   and its reactions, or say that there is none. Draft the question there too, marked to be posted
   only if there is none. Go on from their answer.
 
-When a PR held this way gets a question of its own, edit its comment: put the message's `slack=` in
-place of `project=`.
+When a PR held this way gets a question of its own, add the message's `slack=` to its comment's
+marker. From then on the PR goes by that question.
 
 ## Ask
 
@@ -147,15 +154,16 @@ resolve.
    🏛️ Impact review: <PR URL>
    By <author login> · at commit <HEAD_SHA> · flagged for <criteria>
    <Two or three plain sentences: what changes, what it affects, and the question to decide.>
-   Covers: <URL of the epic or issue>, including its other PRs that stay within this decision.
+   Covers: #<number of the epic or issue>, including its other PRs that stay within this decision.
 
    How to decide: react on this message. ✅ approves, ❌ denies (say why in the thread).
    Only these reactions count, the author's included. There is no time limit.
    ```
 
    Leave out the `Covers:` line when the PR has no epic or issue, or the question is about this PR
-   alone. With it, describe the decision for the whole project, since the approval applies to PRs
-   the codeowners won't be asked about.
+   alone. Give the number, not a link: the PR's URL is the message's only link. With it, describe
+   the decision for the whole project, since the approval applies to PRs the codeowners won't be
+   asked about.
 
 3. **PR comment:**
 
@@ -186,11 +194,11 @@ PR comment. Look in `#codeowners` for the newest impact review message with this
   commit the message names, never the current head. Then
   [check for a decision](#check-for-a-decision). If there is no message, or it names no commit,
   [ask](#ask).
-- **An impact comment with neither `slack=` nor `project=`:** ignore any message that another impact comment already
-  links to, since its reactions decided an earlier question. If one is left and names a commit, edit
-  its link into the comment, and set the comment's `sha` to that commit. If none is left, or it names
-  no commit, post the message now, then set the comment's link and `sha` from it. Either way, then
-  [check for a decision](#check-for-a-decision).
+- **An impact comment with neither `slack=` nor `project=`:** ignore any message that another impact
+  comment already links to, since its reactions decided an earlier question. If one is left and
+  names a commit, edit its link into the comment, and set the comment's `sha` to that commit. If
+  none is left, or it names no commit, post the message now, then set the comment's link and `sha`
+  from it. Either way, then [check for a decision](#check-for-a-decision).
 
 Only a search that worked, and reached back to when the label was added, or the reviewer's word
 after looking there, shows that there is no message. With no Slack tool, or when the search fails,
