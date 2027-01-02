@@ -140,6 +140,7 @@ export const findOrCreateUsers = async (
     if (code === RETIRED_EMAIL_SQLSTATE)
       throw new ORPCError("BAD_REQUEST", {
         message: "An email was merged into another account",
+        data: { reason: "email_retired" },
       });
     // Not the raw error: the queries bind names, emails and phone numbers.
     logError("api.user.find_or_create_failed", {

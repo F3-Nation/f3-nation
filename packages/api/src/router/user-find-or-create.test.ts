@@ -422,6 +422,7 @@ describe("finding or creating users", () => {
         const refusal = {
           code: "BAD_REQUEST",
           message: "An email was merged into another account",
+          data: { reason: "email_retired" },
         };
         await expect(
           findOrCreate({ email: retired.toUpperCase() }),

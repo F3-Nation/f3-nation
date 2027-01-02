@@ -367,7 +367,8 @@ class UnlinkedSlackIdentityError(ValueError):
     def __init__(self):
         super().__init__(
             "An F3 account link could not be verified for a Slack member in this action. "
-            "Check that the app can read the member's email, then try again."
+            "Check that the app can read the member's email, and that the email wasn't merged into "
+            "another F3 account, then try again."
         )
 
 

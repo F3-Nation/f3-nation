@@ -349,8 +349,9 @@ the script again: it removes the variable from both.
 
 ### Unlinked workspace identities
 
-In production, an identity without a usable member email or established F3 link
-stays unlinked. Calendar browsing, help and downrange remain available.
+In production, an identity without a usable member email or established F3 link stays
+unlinked, and so does one whose email was merged into another F3 account.
+Calendar browsing, help and downrange remain available.
 Account-dependent writes require a verified link and report when the app needs
 access to a member's email. Sync refreshes unlinked display profiles and retries
 linking when email becomes available; it does not create placeholder F3 accounts.

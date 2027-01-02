@@ -13,12 +13,12 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tests import postgres_fixture
+from utilities.constants import RETIRED_EMAIL_SQLSTATE
 
 pytestmark = postgres_fixture.requires_postgres
 isolated_postgres = postgres_fixture.isolated_postgres
 
 TRIGGER_MIGRATION = Path(__file__).resolve().parents[3] / "packages/db/drizzle/0057_refuse_retired_emails.sql"
-RETIRED_EMAIL_SQLSTATE = "F3R01"
 PADDED_EMAIL = " Padded@example.invalid "
 
 
@@ -29,7 +29,9 @@ def postgres_schema():
             connection.execute(text("CREATE EXTENSION citext"))
             # users.home_region_id references orgs; only the key is needed.
             connection.execute(text("CREATE TABLE orgs (id integer PRIMARY KEY)"))
-        Base.metadata.create_all(engine, tables=[Base.metadata.tables[name] for name in ("users", "retired_emails")])
+        Base.metadata.create_all(
+            engine, tables=[Base.metadata.tables[name] for name in ("users", "retired_emails", "slack_users")]
+        )
         with Session(engine) as session:
             # Stored before the migration, so nothing has trimmed it.
             session.add(User(email=PADDED_EMAIL))

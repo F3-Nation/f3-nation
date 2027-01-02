@@ -428,5 +428,9 @@ WEEK_SCHEDULE_LABELS = {
 # AO `orgs.meta` key: True when the AO turned off the monthly summary post to its channel.
 AO_SKIP_MONTHLY_SUMMARY_META_KEY = "skip_monthly_summary"
 
+# SQLSTATE the database raises when a write would put a retired email on a user
+# (docs/specs/account-merge.md).
+RETIRED_EMAIL_SQLSTATE = "F3R01"
+
 # Slack rejects a select with more options than this.
 SLACK_SELECT_OPTION_LIMIT = 100

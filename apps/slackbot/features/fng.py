@@ -168,6 +168,14 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
             if not saved["created"]:  # someone else added him since the lookup
                 existing = safe_get(DbManager.find_records(User, filters=[User.email == email]), 0)
         except Exception as exc:
+            if isinstance(exc, F3ApiError) and exc.status_code == 400 and "email_retired" in exc.detail:
+                logger.info("fng.retired_email_refused", extra={"json_fields": {"event": "fng.retired_email_refused"}})
+                done(
+                    AlertLevel.ERROR,
+                    "That email was merged into another F3 Nation account, so nothing was sent. "
+                    "Use the email he has now.",
+                )
+                return
             logger.error(
                 "fng.create_user_failed error_type=%s",
                 type(exc).__name__,
