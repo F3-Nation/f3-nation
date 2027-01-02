@@ -478,6 +478,8 @@ def handle_approve_connection(
 
     # No approver can grant the role here, so it comes from the first-admin rule, which needs the workspace connected.
     if auto_approved:
+        # The workspace is connected whatever happens to the claim, so the cached settings must say so.
+        update_local_region_records()
         try:
             claim_first_admin(org_record.id, requester.user_id)
         except F3ApiError as error:

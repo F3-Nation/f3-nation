@@ -272,7 +272,7 @@ describe("org.claimFirstAdmin", () => {
 
     it("refuses someone with no Slack account", async () => {
       const regionId = await createOrg();
-      await createWorkspace(regionId);
+      await createMember(await createWorkspace(regionId));
       await expectRefused(
         await actingAs(await createUser()),
         regionId,
@@ -282,7 +282,7 @@ describe("org.claimFirstAdmin", () => {
 
     it("refuses someone whose workspace is connected to another region", async () => {
       const regionId = await createOrg();
-      await createWorkspace(regionId);
+      await createMember(await createWorkspace(regionId));
       const outsider = await createMember(
         await createWorkspace(await createOrg()),
       );

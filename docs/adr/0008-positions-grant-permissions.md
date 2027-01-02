@@ -70,9 +70,9 @@ name.
 - Giving or taking away permissions, by granting or removing a role or by
   assigning or removing a position that grants permissions, requires
   `security.manage` on the org, checked against a person: the signed-in
-  caller, or the acting user of a delegated call. An API key acting as itself
+  caller, or the acting user of a delegated call. _(see [Amendment 1](#amendments))_ An API key acting as itself
   never satisfies it, whatever roles it holds, so no app's own grants stand
-  in for a person's. _(see [Amendment 1](#amendments))_ Managing API keys stays closed to every call made with a
+  in for a person's. Managing API keys stays closed to every call made with a
   key, delegated or not. This narrows
   [ADR 0006](0006-first-party-app-acts-for-a-user.md)'s rule that a call with
   no acting user is authorized by the key's own role grants.

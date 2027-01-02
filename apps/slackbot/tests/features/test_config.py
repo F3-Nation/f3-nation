@@ -243,9 +243,10 @@ def test_missing_stored_settings_do_not_offer_cached_reminder_choice(monkeypatch
 
 
 ADMIN = (SimpleNamespace(id=8, f3_name="Synthetic Admin"), SimpleNamespace(slack_id="U_ADMIN"))
+ME = (SimpleNamespace(id=7, f3_name="Synthetic Me"), SimpleNamespace(slack_id="U1"))
 
 
-def _open_settings(monkeypatch, *, admins, api_error=None, org_id=42):
+def _open_settings(monkeypatch, *, admins, api_error=None, org_id=42, logger=None):
     """Opens settings as F3 user 7. ``admins`` is what each read of the region's admins returns, in order."""
     monkeypatch.setattr(config, "ALL_USERS_ARE_ADMINS", False)
     monkeypatch.setattr(config, "get_user", MagicMock(return_value=SimpleNamespace(user_id=7)))
@@ -255,7 +256,7 @@ def _open_settings(monkeypatch, *, admins, api_error=None, org_id=42):
     monkeypatch.setattr(connect, "get_f3_api_client", lambda: api)
     client = MagicMock()
     body = {"text": "", "user_id": "U1", actions.LOADING_ID: "V_LOADING"}
-    config.build_config_form(body, client, MagicMock(), {}, SlackSettings(team_id="T1", org_id=org_id))
+    config.build_config_form(body, client, logger or MagicMock(), {}, SlackSettings(team_id="T1", org_id=org_id))
     return api, str(client.views_update.call_args.kwargs["view"])
 
 
@@ -290,40 +291,77 @@ def test_opening_settings_in_an_unconnected_workspace_claims_nothing(monkeypatch
 
 
 def test_a_member_made_admin_while_their_claim_was_refused_sees_the_admin_settings(monkeypatch):
-    me = (SimpleNamespace(id=7, f3_name="Synthetic Me"), SimpleNamespace(slack_id="U1"))
-    _, view = _open_settings(monkeypatch, admins=[[], [me]], api_error=F3ApiError(409, '{"code": "CONFLICT"}'))
+    _, view = _open_settings(monkeypatch, admins=[[], [ME]], api_error=F3ApiError(409, '{"code": "CONFLICT"}'))
 
     assert actions.REGION_INFO_BUTTON in view
 
 
+def _logged(logger, level):
+    return [call.args[0] for call in getattr(logger, level).call_args_list]
+
+
 @pytest.mark.parametrize(
-    "code, reason",
+    "code, reason, level",
     [
-        ("ACTING_USER_INVALID", config.NO_ADMIN_ACCOUNT_INACTIVE),
-        ("UNAUTHORIZED", config.NO_ADMIN_CLAIM_REFUSED),
-        ("ACTING_USER_NOT_ALLOWED", config.NO_ADMIN_CLAIM_REFUSED),
+        ("ACTING_USER_INVALID", config.NO_ADMIN_ACCOUNT_INACTIVE, "warning"),
+        ("UNAUTHORIZED", config.NO_ADMIN_CLAIM_REFUSED, "error"),
+        ("ACTING_USER_NOT_ALLOWED", config.NO_ADMIN_CLAIM_REFUSED, "error"),
     ],
 )
-def test_a_member_refused_the_role_still_gets_their_own_settings_and_the_reason(monkeypatch, code, reason):
-    _, view = _open_settings(monkeypatch, admins=[[]], api_error=F3ApiAuthError(401, f'{{"code": "{code}"}}'))
+def test_a_member_refused_the_role_still_gets_their_own_settings_and_the_reason(monkeypatch, code, reason, level):
+    logger = MagicMock()
+    _, view = _open_settings(
+        monkeypatch, admins=[[]], api_error=F3ApiAuthError(401, f'{{"code": "{code}"}}'), logger=logger
+    )
 
     assert reason in view
     assert actions.CONFIG_EMERGENCY_INFO in view
     assert actions.REGION_INFO_BUTTON not in view
+    assert any(
+        "first_admin_refused status=401" in line and f"code={code}" in line and "region_id=42" in line
+        for line in _logged(logger, level)
+    )
 
 
-def test_a_fault_is_raised_even_if_the_region_gained_an_admin(monkeypatch):
-    error = F3ApiError(500, "")
-    with pytest.raises(F3ApiError) as raised:
-        _open_settings(monkeypatch, admins=[[], [ADMIN]], api_error=error)
-    assert raised.value is error
+@pytest.mark.parametrize(("code", "logs_detail"), [("UNAUTHORIZED", True), ("ACTING_USER_INVALID", False)])
+def test_a_refusal_maintainers_must_fix_logs_what_the_api_said(monkeypatch, code, logs_detail):
+    logger = MagicMock()
+    detail = f'{{"code": "{code}", "message": "Not connected, ask pax@example.com"}}'
+    _open_settings(monkeypatch, admins=[[]], api_error=F3ApiAuthError(401, detail), logger=logger)
+
+    details = [line for line in _logged(logger, "warning") if "first_admin_refused_detail" in line]
+    assert len(details) == logs_detail
+    assert all("Not connected" in line and "pax@example.com" not in line for line in details)
 
 
-@pytest.mark.parametrize(
-    "error",
-    [F3ApiError(409, '{"code": "CONFLICT"}'), F3ApiError(500, "")],
-)
-def test_a_claim_that_leaves_the_region_without_an_admin_is_raised(monkeypatch, error):
-    with pytest.raises(F3ApiError) as raised:
-        _open_settings(monkeypatch, admins=[[], []], api_error=error)
-    assert raised.value is error
+FAULTS = [F3ApiError(0, "timed out"), F3ApiError(400, '{"code": "BAD_REQUEST"}'), F3ApiError(500, "")]
+
+
+@pytest.mark.parametrize("error", [*FAULTS, F3ApiError(409, '{"code": "CONFLICT"}')])
+def test_a_claim_that_fails_still_shows_the_member_their_own_settings(monkeypatch, error):
+    logger = MagicMock()
+    _, view = _open_settings(monkeypatch, admins=[[], []], api_error=error, logger=logger)
+
+    assert config.NO_ADMIN_CLAIM_FAILED in view
+    assert actions.CONFIG_EMERGENCY_INFO in view
+    assert actions.REGION_INFO_BUTTON not in view
+    [line] = _logged(logger, "error")
+    assert f"first_admin_failed status={error.status_code}" in line and "region_id=42" in line
+
+
+@pytest.mark.parametrize("error", FAULTS)
+def test_a_fault_is_logged_even_if_the_region_gained_an_admin(monkeypatch, error):
+    logger = MagicMock()
+    _, view = _open_settings(monkeypatch, admins=[[], [ADMIN]], api_error=error, logger=logger)
+
+    assert "<@U_ADMIN>" in view
+    assert config.NO_ADMIN_CLAIM_FAILED not in view
+    assert actions.REGION_INFO_BUTTON not in view
+    [line] = _logged(logger, "error")
+    assert f"first_admin_failed status={error.status_code}" in line
+
+
+def test_a_claim_that_timed_out_after_it_was_saved_shows_the_admin_settings(monkeypatch):
+    _, view = _open_settings(monkeypatch, admins=[[], [ME]], api_error=F3ApiError(0, "timed out"))
+
+    assert actions.REGION_INFO_BUTTON in view

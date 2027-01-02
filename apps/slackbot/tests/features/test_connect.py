@@ -568,10 +568,15 @@ def _approve(monkeypatch, *, api_error=None, acts_for_users=True):
     steps.attach_mock(connect.DbManager.create_or_ignore, "connect")
     steps.attach_mock(connect.DbManager.update_records, "save_settings")
     run = SimpleNamespace(
-        api=api, steps=steps, requester_client=requester_client, admin_client=admin_client, client=callback_client
+        api=api,
+        steps=steps,
+        requester_client=requester_client,
+        admin_client=admin_client,
+        client=callback_client,
+        logger=MagicMock(),
     )
     run.handle = lambda: connect.handle_approve_connection(
-        _approval_body(), callback_client, MagicMock(), {}, SlackSettings(team_id="TADMIN")
+        _approval_body(), callback_client, run.logger, {}, SlackSettings(team_id="TADMIN")
     )
     return run
 
@@ -616,6 +621,9 @@ def test_a_refused_grant_tells_the_approver_why_and_connects_nothing(monkeypatch
     _assert_nothing_connected(run)
     message = run.client.chat_postMessage.call_args.kwargs
     assert (message["channel"], message["text"]) == ("U_ADMIN", expected)
+    [line] = [call.args[0] for call in run.logger.warning.call_args_list]
+    assert line.startswith(f"slackbot.region_connection.approval_refused status={error.status_code} code=")
+    assert line.endswith("region_id=7")
 
 
 @pytest.mark.parametrize(
@@ -705,3 +713,4 @@ def test_local_development_reports_a_failed_claim(monkeypatch, error, admins):
     with pytest.raises(F3ApiError) as raised:
         _select_region_locally(monkeypatch, api_error=error, admins=admins)
     assert raised.value is error
+    connect.update_local_region_records.assert_called_once_with()

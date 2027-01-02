@@ -22,6 +22,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from features import connect, db_admin
 from infrastructure.api_client.exceptions import F3ApiError
 from infrastructure.api_client.refusal import describe_refusal
+from infrastructure.error_tracking import scrub
 from utilities import constants
 from utilities.builders import send_error_response, update_submission_wait_view
 from utilities.constants import ALL_USERS_ARE_ADMINS
@@ -44,6 +45,10 @@ NO_ADMIN_ACCOUNT_INACTIVE = (
     "settings again."
 )
 NO_ADMIN_CLAIM_REFUSED = " Your region has no admin, and you couldn't be made one. Ask the F3 Nation admins for help."
+NO_ADMIN_CLAIM_FAILED = (
+    " Your region has no admin, and you couldn't be made one right now. Try again later, and ask the F3 Nation admins "
+    "for help if it keeps happening."
+)
 
 
 def build_config_form(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -66,7 +71,7 @@ def build_config_form(body: dict, client: WebClient, logger: Logger, context: di
                     connect.claim_first_admin(region_record.org_id, slack_user.user_id)
                     user_is_admin = True
                 except F3ApiError as error:
-                    _, summary, code = describe_refusal(error, {}, "")
+                    reason, summary, code = describe_refusal(error, {}, "")
                     if error.status_code == 401:
                         # The member still gets their own settings, which need no role. Only an inactive account is
                         # theirs to fix: any other refusal is a missing workspace link or a fault in the bot's setup.
@@ -76,13 +81,25 @@ def build_config_form(body: dict, client: WebClient, logger: Logger, context: di
                             f"slackbot.region_settings.first_admin_refused status=401 {summary} "
                             f"region_id={region_record.org_id}"
                         )
+                        if not inactive:
+                            # Several causes share a code, so only the API's message says which one to fix.
+                            logger.warning(f"slackbot.region_settings.first_admin_refused_detail {scrub(reason)[:200]}")
                         no_admin_reason = NO_ADMIN_ACCOUNT_INACTIVE if inactive else NO_ADMIN_CLAIM_REFUSED
                     else:
-                        # Someone else may have become the first admin since the list was read.
+                        # Someone else may have become the first admin, or a claim that timed out may have been saved.
                         admin_users = get_admin_users(region_record.org_id, region_record.team_id)
-                        if error.status_code != 409 or not admin_users:
-                            raise
                         user_is_admin = any(u[0].id == slack_user.user_id for u in admin_users)
+                        if error.status_code != 409 or not admin_users:
+                            logger.error(
+                                f"slackbot.region_settings.first_admin_failed status={error.status_code} {summary} "
+                                f"region_id={region_record.org_id}",
+                                exc_info=error,
+                            )
+                            logger.warning(
+                                f"slackbot.region_settings.first_admin_failed_detail {scrub(str(error.detail))[:200]}"
+                            )
+                        if not admin_users:
+                            no_admin_reason = NO_ADMIN_CLAIM_FAILED
 
         if user_is_admin:
             config_form = copy.deepcopy(forms.CONFIG_FORM)
