@@ -10,7 +10,8 @@ Write these sections in this order:
 2. **Description accuracy** — the block from "Compare the diff against the PR's stated intent": unsupported claims, undocumented changes,
    contradictions.
 3. **Impact review** — whether the PR was flagged, for which criteria, its state (asked, approved,
-   denied or nothing flagged) and the Slack link. When the run stopped for it, say that the code
+   denied or nothing flagged) and the Slack link. When nothing was flagged, give the closest
+   criterion and why it isn't met, or the project question that already approved it. When the run stopped for it, say that the code
    wasn't reviewed, write "not assessed" under Description accuracy without fetching the title or body, and
    leave out the sections about findings.
 4. **Comments posted** — count by severity, with the link to the review (its `html_url`)

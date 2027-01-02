@@ -1,44 +1,45 @@
 # Impact review
 
-A PR that changes how the system is built, or how a core part of it behaves, needs a person to
-decide that it should, however good its code is. This file says which PRs those are, how to ask,
+A PR that makes a decision about the system that is hard to undo needs a person to decide that it
+should, however good its code is. This file says which PRs those are, how to ask,
 how a decision is given and what follows it.
 
 **When it fires:** after the AI review bots have finished and every thread they opened is
 resolved, and before the codeowner's review. **A PR under impact review gets no code review until
 it is approved.**
 
-**Flag too much rather than too little.** When you can't tell whether a PR meets a criterion, it
-does. A hold that wasn't needed costs a codeowner a short reply; a missed one ships a decision
-nobody made. A solid review matters more than a fast one.
+**Ask only about decisions that are hard to undo.** Every question interrupts all the codeowners and
+holds the PR, and a channel full of routine questions gets approved without being read. Everything
+else is settled in the normal code review and the codeowner's approval, which every PR still gets.
 
 ## What to flag
 
 Judge the whole PR (`MERGE_BASE` to `HEAD_SHA`, also with `--rereview`) from the diff, never from
 its title or description. Flag it when any of these holds:
 
-- **Data:** a database schema change or migration; a new source of truth; writes moving between
-  apps; code that deletes, backfills or bulk-updates data; personal data newly collected, stored,
-  shown or sent anywhere.
-- **Structure:** a new app, package, service, job, scheduled task, queue or webhook, or one
-  removed; a responsibility moving from one app or package to another; a new pattern where the
-  codebase already has a way to do the same thing.
-- **Contracts:** an API route or procedure added, changed or removed; a changed response shape; a
-  changed behavior in a shared package that more than one app uses.
-- **Access:** sign-in, session, permission, role, token or API-key behavior.
-- **Dependencies and configuration:** a new external service or runtime dependency; a new secret or
-  environment variable; infrastructure, deployment or CI changes.
-- **Behavior people will notice:** a changed or new flow that users or region admins rely on, such
-  as sign-in, preblasts, backblasts, calendars, the map or anything that sends messages.
-- **How we decide:** a spec or decision record added or changed, or code that contradicts one;
-  review rules, agent instructions or merge requirements.
-- **Size:** more than about 500 changed lines, not counting mechanical changes.
-- **Anything else** you would expect a maintainer to want to hear about before it merges.
+- **Data:** it deletes or rewrites production data in a way that can't easily be reversed, or
+  changes which system owns that data.
+- **Structure:** it adds or removes an app, a service or an outside vendor.
+- **Access:** it gives people access they didn't have, adds a way to sign in, or exposes personal
+  data to more people. A fix or a tighter check doesn't count.
+- **Contracts:** it breaks an API that something outside the PR relies on.
+- **How we decide:** it contradicts a recorded architecture decision, or changes what a PR needs
+  before it can merge.
 
-Don't flag a PR whose every change is one of these, even if a line above also matches: a
-dependency version bump with no code change, tests only, prose that is neither a spec, a decision
-record nor agent instructions, or a fix that restores documented behavior without changing data,
-structure, contracts or access.
+**When in doubt about one of these, flag it.** When you can't tell whether a PR meets one, it does: a
+missed one ships a decision nobody made. Doubt about whether a change that meets none of them is
+still important enough is not a reason to flag.
+
+None of these is a reason by itself, however large or visible the change: the PR's size, a new or
+edited spec, behavior people will notice, an added API route or field, an added table or column, or
+a routine CI, configuration or dependency change.
+
+**Name the decision.** The question must state the specific choice the codeowners are making and
+what is hard to undo about it. If what you would ask is whether the code is right, or whether a
+detail should work this way, leave it to the code review.
+
+**Say why a PR wasn't flagged.** Give the closest criterion and why it isn't met, in one line of the
+report, so a list that is too loose shows.
 
 **Never flag a security fix in public.** For a PR in a private security-advisory repository, or one
 that fixes an undisclosed vulnerability, post nothing from this file, to GitHub or Slack. Say in
@@ -70,7 +71,7 @@ finding, so leave it out of `OPEN_EXISTING`.
 | On the PR                                                           | What to do                                                                   | Review the code? |
 | ------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ---------------- |
 | No label and no impact comment, and no criterion is met             | Nothing. Say so in the report.                                               | Yes              |
-| No label and no impact comment, and a criterion is met              | [Ask](#ask)                                                                  | No               |
+| No label and no impact comment, and a criterion is met              | [Look for a project question](#one-question-per-project), then [ask](#ask)   | Once approved    |
 | Denied, and the author has pushed or replied since                  | [Ask again](#ask-again) with a new message                                   | No               |
 | Label, and no impact comment                                        | [Find the question](#a-question-that-went-missing)                           | Once approved    |
 | Label, and the newest impact comment has no `slack=`                | [Find the question](#a-question-that-went-missing)                           | Once approved    |
@@ -78,6 +79,31 @@ finding, so leave it out of `OPEN_EXISTING`.
 | Approved, and nothing flagged has changed since the approved commit | Nothing                                                                      | Yes              |
 | Approved, then a push changed what was flagged                      | [Ask](#ask) again with a new message                                         | No               |
 | An impact comment with no approval, and no label                    | It was removed without a decision: add the label again                       | Once approved    |
+
+## One question per project
+
+Several PRs often carry out one decision. Ask about it once, for the whole project, not once per PR.
+
+Before asking, find the project: the issues the PR closes or is part of, and their parent epic. Print
+only the issue numbers, so the description doesn't color the review:
+
+```bash
+gh pr view <n> --repo {owner}/{name} --json body \
+  --jq '.body | [scan("(?i)(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of) #([0-9]+)")[]] | unique[]'
+gh api repos/{owner}/{name}/issues/<issue>/parent --jq .number   # 404: no parent
+```
+
+Then look in `#codeowners` for the newest impact review message whose `Covers:` line names that
+project. It settles this PR only when it asked about the same decision and the diff stays within what
+it described. A linked issue alone settles nothing: anyone can link one.
+
+- **Approved** (✅ and no ❌): don't flag this PR. Link the message in the report and review the code.
+- **Not approved yet:** post nothing and add no label, but don't review the code. Report the
+  message's link, and run the [decision watch](#wait-for-a-decision) on that message with this PR's
+  number. When it returns, start this section again; after a ❌, wait with `--denied-seen`. The
+  decision is recorded on the PR that asked, never on this one.
+- **No such message, or this PR decides something it didn't ask about:** [ask](#ask). If you can't
+  search the channel, ask too, and say so in the report.
 
 ## Ask
 
@@ -98,10 +124,15 @@ resolve.
    🏛️ Impact review: <PR URL>
    By <author login> · at commit <HEAD_SHA> · flagged for <criteria>
    <Two or three plain sentences: what changes, what it affects, and the question to decide.>
+   Covers: <URL of the epic or issue>, including its other PRs that stay within this decision.
 
    How to decide: react on this message. ✅ approves, ❌ denies (say why in the thread).
    Only these reactions count, the author's included. There is no time limit.
    ```
+
+   Leave out the `Covers:` line when the PR has no epic or issue, or the question is about this PR
+   alone. With it, describe the decision for the whole project, since the approval applies to PRs
+   the codeowners won't be asked about.
 
 3. **PR comment:**
 
@@ -168,6 +199,7 @@ the report for the reviewer to post, and post the PR comment without `slack=`, a
    By <author login> · at commit <HEAD_SHA> · flagged for <criteria>
    Asked for last time: <what had to change or be answered>.
    Since then: <what the author changed or said, and anything asked for that is still missing>.
+   <The same Covers: line, if the last message had one.>
 
    How to decide: react on this message. ✅ approves, ❌ denies (say why in the thread).
    Only these reactions count, the author's included. There is no time limit.

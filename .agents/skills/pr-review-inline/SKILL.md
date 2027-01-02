@@ -346,12 +346,13 @@ this list, because the review can say nothing new about a problem it was told to
 ### Impact review
 
 Now, with the bots' threads closed (Step 1) and before any reviewer runs, apply
-[`impact-review.md`](impact-review.md) to the PR: flag it when in doubt, label it, ask in
+[`impact-review.md`](impact-review.md) to the PR: if it meets a criterion there, label it and ask in
 `#codeowners`, or pass a decision made there on to the PR. Starting this skill approves those
 posts.
 
 **Stop here when the PR is under impact review with no approval.** Never run the reviewers on a PR
-labeled `impact review` unless its newest impact comment approves it. Post no findings and no
+labeled `impact review` unless its newest impact comment approves it, or on one that waits on its
+[project's question](impact-review.md#one-question-per-project). Post no findings and no
 clean-review comment, run Step 10's cleanup, report the impact review (the summary from Step 3 and
 [`report.md`](report.md)'s impact section), then [wait](#waiting-for-an-impact-decision). With
 `--dry-run`, draft the question and carry on with the review, since nothing is posted.

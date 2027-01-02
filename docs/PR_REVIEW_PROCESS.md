@@ -38,8 +38,9 @@ The bots run on free open-source quotas, so they don't review every push. CodeRa
 ## Impact review
 
 `pr-review-inline` holds a PR that changes the architecture or a core behavior until a person
-decides it should. `review-pr` runs that skill, so either one triggers it. It flags generously:
-when in doubt, it flags. The list is in
+decides it should. `review-pr` runs that skill, so either one triggers it. It asks only about
+decisions that are hard to undo, such as deleting data, adding a service or giving people new
+access; when it can't tell whether a PR makes one, it asks. The list is in
 [`impact-review.md`](../.agents/skills/pr-review-inline/impact-review.md); when a flag wasn't
 needed, or one was missed, change that list.
 
@@ -51,6 +52,8 @@ needed, or one was missed, change that list.
 - React on that Slack message: ✅ approves, ❌ denies. Only those reactions decide. The author's ✅
   counts like any other codeowner's. After a ❌, say why in the thread.
 - There is no time limit, and no reaction is never approval.
+- A message with a `Covers:` line asks for a whole epic or issue. Your ✅ also approves its other PRs
+  that stay within that decision, and they get no message of their own.
 - After a ❌, once the author has pushed or replied, the run posts a **new** #codeowners message
   for a new vote. Vote on the newest message; older ones no longer count.
 - The run answers on the PR with the decision, and after a ❌ with why and what clears it. It keeps
