@@ -1,6 +1,6 @@
 # Next.js apps
 
-Shared rules for the Next.js apps (`map`, `admin`, `me`, `auth`, `homepage`,
+Shared rules for the Next.js apps (`map`, `admin`, `me`, `identity`, `homepage`,
 `region-pages`).
 Each app's own `AGENTS.md` adds app-specific notes and the reminder to check
 `node_modules/next/dist/docs/` before relying on a framework API. The non-Next
@@ -22,7 +22,7 @@ apps (`api`, `slackbot`, `analytics`) have their own `AGENTS.md`.
   including `""` (`apps/map` imports it with one enum, kept safe only by its
   Dockerfile default). The browser has no `CI` or `SKIP_ENV_VALIDATION`, so a
   rejected value throws on import and white-screens the page. Otherwise
-  (`apps/auth`, `apps/me`, `apps/admin`) read `process.env.NEXT_PUBLIC_X`
+  (`apps/identity`, `apps/me`, `apps/admin`) read `process.env.NEXT_PUBLIC_X`
   directly.
 - Optional, cosmetic settings don't use a throwing validator in `env.ts`; a
   typo would fail every route that imports it.

@@ -61,6 +61,7 @@ locals {
     "f3-map-app",
     "f3-admin-portal",
     "f3-authentication",
+    "f3nation-identity",
     "f3-me-app",
     "f3-region-pages-app",
     "f3data",

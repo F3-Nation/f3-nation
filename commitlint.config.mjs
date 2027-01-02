@@ -9,6 +9,7 @@ export default {
         // apps
         "admin",
         "homepage",
+        "identity",
         "map",
         "me",
         "region-pages",
@@ -17,9 +18,9 @@ export default {
 
         // apps & packages (exist in both apps/ and packages/)
         "api",
-        "auth",
 
         // packages
+        "auth",
         "db",
         "db-python",
         "env",

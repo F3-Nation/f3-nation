@@ -8,7 +8,6 @@ const config: KnipConfig = {
   treatConfigHintsAsErrors: true,
   ignore: [
     "apps/**/src/lib/logging.ts",
-    "apps/auth/src/lib/auth.ts",
     "packages/**/src/logger.ts",
     "packages/db/src/**",
     "packages/shared/src/app/constants.ts",
@@ -68,7 +67,7 @@ const config: KnipConfig = {
       // run only by the Dockerfile's smoke stage, which knip does not parse.
       entry: ["scripts/smoke.mjs"],
     },
-    "apps/auth": {
+    "apps/identity": {
       ignoreDependencies: tailwindLintDeps,
     },
     "apps/admin": {

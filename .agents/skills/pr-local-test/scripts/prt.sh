@@ -28,9 +28,10 @@ set -euo pipefail
 
 ROOT="${PRT_ROOT:-/tmp/pr-local-test}" # PRT_ROOT is a test hook
 SLOTS="$ROOT/slots"
-APPS="map api admin me auth homepage"
+APPS="map api admin me identity homepage"
 # repo variable (scripts/lib/local-ports.sh) : state key : offset in the run's port block
-PORTMAP="F3_MAP_PORT:map:0 F3_API_PORT:api:1 F3_ADMIN_PORT:admin:2 F3_ME_PORT:me:3 F3_AUTH_PORT:auth:4 F3_HOMEPAGE_PORT:homepage:5 F3_POSTGRES_PORT:postgres:10 F3_MAILPIT_SMTP_PORT:smtp:11 F3_MAILPIT_UI_PORT:mailpit:12 F3_GCS_PORT:gcs:13 F3_ADMINER_PORT:adminer:14"
+# auth2 is the frozen auth2 release that docker-compose.yml runs; "identity" is apps/identity, the new provider.
+PORTMAP="F3_MAP_PORT:map:0 F3_API_PORT:api:1 F3_ADMIN_PORT:admin:2 F3_ME_PORT:me:3 F3_AUTH_PORT:auth2:4 F3_HOMEPAGE_PORT:homepage:5 F3_PROVIDER_PORT:identity:6 F3_POSTGRES_PORT:postgres:10 F3_MAILPIT_SMTP_PORT:smtp:11 F3_MAILPIT_UI_PORT:mailpit:12 F3_GCS_PORT:gcs:13 F3_ADMINER_PORT:adminer:14"
 RUN_DIR_RE="^$ROOT/pr[0-9]+-[0-9a-f]{4}\$"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -511,6 +512,10 @@ cmd_setup() {
     checkout_wt "$pr_sha"
     pnpm_install
     migrate pr
+    # Start what the PR's docker-compose.yml adds (auth2, when the base predates it) without
+    # recreating the base's containers or their data.
+    (cd "$WT" && docker compose -f docker-compose.yml up -d --no-recreate) >"$RUN_DIR/logs/compose-pr.log" 2>&1 \
+      || { tail -20 "$RUN_DIR/logs/compose-pr.log"; die "docker compose up failed for the PR's services — see $RUN_DIR/logs/compose-pr.log"; }
     # The app .env files came from the base's templates; re-running local:setup would re-seed.
     local tpl; tpl=$(git -C "$WT" diff --name-only "$merge_base" "$pr_sha" -- '*.env.example' | tr '\n' ' ')
     [ -z "$tpl" ] || echo "ENV_TEMPLATES_CHANGED=${tpl% }"
@@ -595,6 +600,13 @@ cmd_serve() {
   case " $APPS " in *" $app "*) ;; *) die "unknown app '$app' (one of: $APPS)" ;; esac
   local dir="$WT/apps/$app" p pkg script cmd log pgid started
   p=$(port "$app")
+  # A checkout from before apps/identity existed has the sign-in app in apps/auth; a leftover .env
+  # can keep an empty apps/identity folder, so look for the package. When its
+  # docker-compose.yml doesn't run auth2 either, that app is auth2 itself and listens on F3_AUTH_PORT.
+  if [ "$app" = identity ] && [ ! -f "$dir/package.json" ]; then
+    dir="$WT/apps/auth"
+    if ! docker_auth2; then p=$(port auth2); fi
+  fi
   if [ "$(jq -r --arg a "$app" '[.servers[] | select(.app == $a)] | length' "$RUN_DIR/state.json")" != 0 ]; then
     $restart || die "$app already started; pass --restart"
     stop_or_die "$app"
@@ -636,6 +648,9 @@ cmd_serve() {
   done
   echo "SERVING $app ($mode) at http://localhost:$p  pgid=$pgid  log=$log"
 }
+
+# Does the checkout run auth2 in Docker? (Not before docker-compose.yml gained the service.)
+docker_auth2() { grep -q '^  auth2:' "$WT/docker-compose.yml" 2>/dev/null; }
 
 proc_start() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
 

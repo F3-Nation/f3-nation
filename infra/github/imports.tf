@@ -33,9 +33,7 @@ locals {
     "analytics-production/branch/main"           = 67483850
     "analytics-production/tag/analytics@*"       = 67483852
     "auth-staging/branch/main"                   = 66274326
-    "auth-staging/tag/auth@*"                    = 66274327
     "auth-production/branch/main"                = 67483871
-    "auth-production/tag/auth@*"                 = 67483873
     "github-pages/branch/main"                   = 50730877
     "github-pages/tag/homepage@*"                = 50740002
     "map-staging/branch/main"                    = 66274329

@@ -1,8 +1,7 @@
 import { logWarn } from "@/lib/logging";
 
 /**
- * Where the profile page's "Explore F3 Nation" card links, from the same two
- * settings auth uses (apps/auth/src/lib/apps-directory.ts):
+ * Where the profile page's "Explore F3 Nation" card links, from two settings:
  * APPS_DIRECTORY_ENABLED shows the card unless it is "false", and
  * APPS_DIRECTORY_URL is where it goes (unset keeps the production
  * directory). The directory lists production apps, so staging turns the card

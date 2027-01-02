@@ -101,7 +101,7 @@ export const authSchema = {
 /**
  * The OpenID Connect provider's tables, keyed by Better Auth's model names, for
  * `drizzleAdapter(db, { provider: "pg", schema: betterAuthSchema })` in
- * apps/auth. `users` is Better Auth's user table (`user.modelName = "users"`).
+ * apps/identity. `users` is Better Auth's user table (`user.modelName = "users"`).
  */
 export const betterAuthSchema = {
   users,

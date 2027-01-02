@@ -272,12 +272,15 @@ put="$(jq -cS . "$tmp_dir/state/put-api-staging.json")"
 assert_eq "staging update keeps reviewers, closes admin bypass and allows self-review" \
   '{"can_admins_bypass":false,"deployment_branch_policy":{"custom_branch_policies":true,"protected_branches":false},"prevent_self_review":false,"reviewers":[{"id":11,"type":"User"},{"id":12,"type":"Team"}],"wait_timer":0}' \
   "$put"
-echo '{"total_count":2,"branch_policies":[{"id":1,"name":"auth@*","type":"tag"},{"id":2,"name":"auth3@*","type":"tag"}]}' \
+echo '{"total_count":2,"branch_policies":[{"id":1,"name":"identity@*","type":"tag"},{"id":2,"name":"auth@*","type":"tag"}]}' \
   >"$tmp_dir/state/policies/auth-staging.json"
 run --apply >/dev/null
 assert_eq "apply narrows a staging environment to main and its own release tag" \
-  "branch:main tag:auth@*" \
+  "branch:main tag:identity@*" \
   "$(jq -r '[.branch_policies[] | "\(.type):\(.name)"] | sort | join(" ")' "$tmp_dir/state/policies/auth-staging.json")"
+assert_eq "auth-production deploys only from identity@* tags and main" \
+  "branch:main tag:identity@*" \
+  "$(jq -r '[.branch_policies[] | "\(.type):\(.name)"] | sort | join(" ")' "$tmp_dir/state/policies/auth-production.json")"
 
 # 3. A second apply on a protected repo updates the rulesets in place.
 : >"$tmp_dir/state/writes.log"

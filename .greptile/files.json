@@ -6,6 +6,11 @@
       "scope": ["apps/homepage/**"]
     },
     {
+      "path": "docs/specs/sso.md",
+      "description": "The OpenID Connect provider: issuer, claims, lifetimes, onboarding, client rules, acceptance criteria and its deviations from Better Auth's defaults.",
+      "scope": ["apps/identity/**", "packages/db/src/index.ts"]
+    },
+    {
       "path": "docs/specs/api-database-recovery.md",
       "description": "API-only database pool recovery, timeout progress tracking, bounded health probes and platform liveness. Acceptance criteria and operational boundaries.",
       "scope": [
@@ -63,9 +68,9 @@
         "packages/api/src/shared.ts",
         "packages/api/src/lib/user.ts",
         "packages/api/src/org-activity.ts",
-        "apps/auth/src/app/api/regions/**",
-        "apps/auth/src/app/api/onboarding/**",
-        "apps/api/characterization/wire/registration-regions.char.test.ts",
+        "apps/identity/src/lib/onboarding.ts",
+        "apps/identity/src/app/onboarding/**",
+        "apps/identity/__tests__/lib/provider.test.ts",
         "apps/api/characterization/wire/api-key-roles.char.test.ts",
         "apps/admin/src/app/_components/modal/admin-users-modal.tsx",
         "apps/admin/__tests__/app/_components/modal/admin-users-modal.test.tsx"
@@ -87,10 +92,10 @@
     },
     {
       "path": "apps/AGENTS.md",
-      "description": "Shared conventions for the Next.js apps (admin, auth, homepage, map, me).",
+      "description": "Shared conventions for the Next.js apps (admin, homepage, identity, map, me).",
       "scope": [
         "apps/admin/**",
-        "apps/auth/**",
+        "apps/identity/**",
         "apps/homepage/**",
         "apps/map/**",
         "apps/me/**"
@@ -112,10 +117,10 @@
       "scope": ["apps/api/**"]
     },
     {
-      "path": "apps/auth/AGENTS.md",
-      "description": "Conventions for apps/auth/, including the security rules for tokens, sessions and redirects that the SSO packages, app proxies and API session resolution follow.",
+      "path": "apps/identity/AGENTS.md",
+      "description": "Conventions for apps/identity/, including the security rules for tokens, sessions and redirects that the SSO packages, app proxies and API session resolution follow.",
       "scope": [
-        "apps/auth/**",
+        "apps/identity/**",
         "packages/auth/**",
         "packages/sso/**",
         "packages/sso-next/**",

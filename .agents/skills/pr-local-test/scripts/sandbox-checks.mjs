@@ -129,7 +129,7 @@ function command(args, timeout, input) {
 }
 
 /**
- * Starts an app if it isn't up yet: map, api, admin, me, auth or homepage. An app that is up is
+ * Starts an app if it isn't up yet: map, api, admin, me, identity or homepage. An app that is up is
  * restarted only for a `mode` it isn't in. Every other app calls the API, so that starts first.
  */
 export function serve(app, mode) {
@@ -345,6 +345,24 @@ async function mailedCode(email, pattern) {
 
 let signIns = 0;
 
+const dockerAuth2 = () =>
+  /^ {2}auth2:/m.test(
+    fs.readFileSync(path.join(state().wt, "docker-compose.yml"), "utf8"),
+  );
+
+// auth2's container can still be starting when the first check runs.
+async function csrf(http, issuer) {
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await http
+      .get(`${issuer}/api/auth/csrf`)
+      .catch(() => null);
+    if (response?.ok()) return response;
+    if (attempt >= 60)
+      throw new Error(`no sign-in server answered at ${issuer}`);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
 /** Signs `page` in to map, admin or me as a new user. Returns the user's email. */
 export async function signIn(page, app, { role, org } = {}) {
   // Each address gets one code at a time and few an hour, so every sign-in uses a new one.
@@ -352,11 +370,11 @@ export async function signIn(page, app, { role, org } = {}) {
   const email = addUser(`sandbox-${signIns}@f3nation.test`, { role, org });
   const http = page.context().request;
   serve(app);
-  if (app !== "map") serve("auth");
-  const issuer = url(app === "map" ? "map" : "auth");
-  const { csrfToken } = await (
-    await http.get(`${issuer}/api/auth/csrf`)
-  ).json();
+  // Admin and Me sign in through auth2 on F3_AUTH_PORT: the frozen release Docker runs
+  // (docker-compose.yml), or apps/auth in a checkout from before that, which prt.sh serves as "identity".
+  if (app !== "map" && !dockerAuth2()) serve("identity");
+  const issuer = url(app === "map" ? "map" : "auth2");
+  const { csrfToken } = await (await csrf(http, issuer)).json();
 
   if (app === "map") {
     const sent = await http.post(`${issuer}/api/auth/signin/otp`, {

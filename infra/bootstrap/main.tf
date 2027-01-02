@@ -45,14 +45,16 @@ locals {
   # it, so this stack adds only its own members to its policy.
   database_project = "f3data"
 
-  # The runtime accounts app stacks create for services that connect to a
-  # Cloud SQL instance in database_project, each => the one instance it may
-  # connect to, so a staging service can't reach the production database. An
-  # app stack can't grant this itself: its apply account would need rights
-  # over f3data's whole policy.
+  # The runtime accounts of services that connect to a Cloud SQL instance in
+  # database_project, each => the one instance it may connect to, so a staging
+  # service can't reach the production database. An app stack can't grant this
+  # itself: its apply account would need rights over f3data's whole policy.
+  # Each account must exist before this stack is applied.
   cloudsql_clients = {
-    "serviceAccount:cloudrun-f3-api@f3-api-app-staging.iam.gserviceaccount.com" = "f3data-nonprod"
-    "serviceAccount:cloudrun-f3-api@f3-api-app.iam.gserviceaccount.com"         = "f3data"
+    "serviceAccount:cloudrun-f3-api@f3-api-app-staging.iam.gserviceaccount.com"          = "f3data-nonprod"
+    "serviceAccount:cloudrun-f3-api@f3-api-app.iam.gserviceaccount.com"                  = "f3data"
+    "serviceAccount:cloudrun-identity@f3nation-identity-staging.iam.gserviceaccount.com" = "f3data-nonprod"
+    "serviceAccount:cloudrun-identity@f3nation-identity.iam.gserviceaccount.com"         = "f3data"
   }
 }
 
@@ -242,6 +244,7 @@ resource "google_project_iam_member" "tofu_plan_watched_project" {
     "f3-map-app",
     "f3-admin-portal",
     "f3-authentication",
+    "f3nation-identity",
     "f3-region-pages-app",
     "f3data",
   ])

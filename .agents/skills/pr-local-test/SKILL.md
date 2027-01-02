@@ -234,7 +234,7 @@ Build an inventory:
   Slack), check what's visible locally, such as logs or response codes. Re-run the PR's own
   tests for the rest.
 - **Sandbox needs:**
-  - Which apps to start. Sign-in to Admin or Me also needs `auth` and `api`.
+  - Which apps to start. Sign-in to Admin or Me also needs `api`; auth2, which it signs in through, runs in the Docker stack.
   - **Database build:** if the diff touches `packages/db/drizzle/`, use `setup --at-base`.
     That seeds the database at the PR's starting point, then applies the PR's migrations the
     way Staging and Prod will. Otherwise use plain `setup`.
@@ -295,7 +295,7 @@ Aim for zero 🙋 rows. List the test data each check needs; the agent creates a
    the app listens and prints its URL. `<S> info $RUN` shows every port and whether each server
    is up.
 3. **Sign-in and API keys:** follow `reference.md` → **Sign-in**. Always use this run's ports,
-   its Mailpit, and its cookie-jar folder `$RUN/jar/`, never the defaults in `apps/auth/AGENTS.md`.
+   its Mailpit, and its cookie-jar folder `$RUN/jar/`, never the defaults in `apps/identity/AGENTS.md`.
 4. **Test data:** create it through the app or API where possible, otherwise with
    `<S> psql $RUN` (it reads SQL from stdin). Prefix names with `PRTEST-<N>`. The database is
    this run's alone, so you may change or delete seed rows. If one blocked a check, say so in the

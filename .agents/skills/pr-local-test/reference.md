@@ -42,12 +42,18 @@ for this run alone, so the user's default stays as it is.
 
 ### Apps with a UI (Map, Admin, Me)
 
-Follow the headless recipe in `apps/auth/AGENTS.md` (CSRF, then send a code, then read it from
-Mailpit, then the Credentials callback). Change these in it:
+Admin and Me sign in through auth2, the frozen release that the run's Docker stack serves on
+`<auth2 port>` (`F3_AUTH_PORT`); nothing needs starting for it. `signIn` in
+`scripts/sandbox-checks.mjs` is the flow: CSRF from auth2, `POST /api/verify-email?action=send`,
+the code from Mailpit, `POST /api/auth/callback/email-mfa`, then the app's
+`/api/auth/login?returnTo=/`. `apps/identity` (`identity`, on `F3_PROVIDER_PORT`) is the new provider;
+for a check of the provider itself, follow the headless recipe in `apps/identity/AGENTS.md`. Change
+these in either:
 
 | In the recipe                      | Use                                             |
 | ---------------------------------- | ----------------------------------------------- |
-| `localhost:3004` (auth)            | `localhost:<auth port>`                         |
+| `localhost:3004` (auth2)           | `localhost:<auth2 port>`                        |
+| `localhost:3008` (provider)        | `localhost:<identity port>`                     |
 | `localhost:3003`, `:3002`, `:3000` | this run's `me`, `admin`, `map` ports           |
 | `localhost:8025` (Mailpit)         | `localhost:<mailpit port>`                      |
 | `/tmp/jar`                         | `$RUN/jar/<label>` (one jar per signed-in user) |
@@ -71,11 +77,10 @@ SQL
 ```
 
 `<S> info $RUN` prints every port; `$RUN/wt/.env` holds the same values under the repo's names
-(`F3_AUTH_PORT`, `F3_MAILPIT_UI_PORT`, …), and `<S> exec` runs commands with them exported.
+(`F3_AUTH_PORT`, `F3_PROVIDER_PORT`, `F3_MAILPIT_UI_PORT`, …), and `<S> exec` runs commands with them exported.
 The Mailpit is this run's alone, so emptying it before each
 send (`curl -s -X DELETE http://localhost:<mailpit port>/api/v1/messages`) is safe and keeps
-"newest message" unambiguous. Admin and Me sign in through `auth`, so start `auth` and `api` as
-well.
+"newest message" unambiguous. Admin and Me sign in through auth2, so start `api` as well.
 
 ## Browser checks
 

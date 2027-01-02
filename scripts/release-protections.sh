@@ -42,7 +42,7 @@ RELEASE_KEY_SECRET="RELEASE_PLEASE_APP_PRIVATE_KEY"
 PROD_ENVIRONMENTS='admin-production admin@*
 analytics-production analytics@*
 api-production api@*
-auth-production auth@*
+auth-production identity@*
 github-pages homepage@*
 map-production map@*
 me-production me@*
@@ -55,7 +55,7 @@ slackbot-production slackbot@*'
 STAGING_ENVIRONMENTS='admin-staging admin@*
 analytics-nonprod analytics@*
 api-staging api@*
-auth-staging auth@*
+auth-staging identity@*
 map-staging map@*
 me-staging me@*
 region-pages-staging region-pages@*

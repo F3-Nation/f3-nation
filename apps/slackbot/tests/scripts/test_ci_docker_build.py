@@ -15,12 +15,12 @@ SCRIPTS_IMAGE = {"app": "slackbot-scripts", "dockerfile": "apps/slackbot/scripts
 STAGING_REFRESH_IMAGE = {"app": "staging-refresh", "dockerfile": "tooling/scripts/Dockerfile.staging-refresh"}
 # The Next.js apps share one Dockerfile; the APP build arg picks the app.
 NEXTJS_DOCKERFILE = "apps/Dockerfile.nextjs"
-NEXTJS_APPS = {"admin", "auth", "map", "me", "region-pages"}
+NEXTJS_APPS = {"admin", "identity", "map", "me", "region-pages"}
 ALL_IMAGES = {
     "admin",
     "analytics",
     "api",
-    "auth",
+    "identity",
     "map",
     "me",
     "region-pages",
@@ -202,41 +202,33 @@ def test_deploys_of_the_shared_nextjs_dockerfile_name_their_app():
                 assert "app" not in arguments, path.name
     assert shared == {
         "deploy-admin.yml": "admin",
-        "deploy-auth.yml": "auth",
+        "deploy-identity.yml": "identity",
         "deploy-map.yml": "map",
         "deploy-me.yml": "me",
         "deploy-region-pages.yml": "region-pages",
     }
 
 
-def test_auth_releases_deploy_f3_auth3_with_each_environments_database():
+def test_identity_releases_deploy_to_the_identity_projects_with_each_environments_database():
     # A swap would attach the production database to the staging service.
-    jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/deploy-auth.yml").read_text())["jobs"]
-    arguments = jobs["deploy"]["with"]
-    assert arguments["image_name"] == arguments["service_name"] == "f3-auth3"
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/deploy-identity.yml").read_text())
+    # A release tag starts the deploy only if the component, trigger and prefix agree.
+    # PyYAML reads the key `on` as True.
+    assert workflow[True]["push"]["tags"] == ["identity@*"]
+    release_config = json.loads((REPO_ROOT / "release-please-config.json").read_text())
+    assert release_config["packages"]["apps/identity"]["component"] == "identity"
+    arguments = workflow["jobs"]["deploy"]["with"]
+    assert arguments["image_name"] == arguments["service_name"] == "identity"
+    assert arguments["tag_prefix"] == "identity@"
+    assert arguments["staging_project"] == "f3nation-identity-staging"
+    assert arguments["prod_project"] == "f3nation-identity"
     assert "flags" not in arguments
     staging = shlex.split(arguments["staging_flags"])
     prod = shlex.split(arguments["prod_flags"])
     assert "--set-cloudsql-instances=f3data:us-central1:f3data-nonprod" in staging
     assert "--set-cloudsql-instances=f3data:us-central1:f3data" in prod
-    assert "--max-instances=1" in staging
-    assert "--max-instances=1" in prod
-    assert jobs["deploy"]["needs"] == "refuse-auth2-tags"
-
-
-@pytest.mark.parametrize(
-    ("tag", "refused"),
-    [
-        ("auth@2.10.3", True),
-        ("auth@2.9.1", True),
-        ("auth@2.1.0", True),
-        ("auth@2.10.4", False),
-        ("auth@3.0.0", False),
-        ("auth@10.0.0", False),
-    ],
-)
-def test_deploy_auth_refuses_auth2_release_tags(tag, refused):
-    jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/deploy-auth.yml").read_text())["jobs"]
-    [step] = jobs["refuse-auth2-tags"]["steps"]
-    result = subprocess.run(["bash", "-c", step["run"]], env={**os.environ, "TAG": tag}, capture_output=True, text=True)
-    assert (result.returncode != 0) == refused, result.stdout
+    assert "--max-instances=4" in staging
+    assert "--max-instances=4" in prod
+    account = "--service-account=cloudrun-identity@{}.iam.gserviceaccount.com"
+    assert account.format("f3nation-identity-staging") in staging
+    assert account.format("f3nation-identity") in prod

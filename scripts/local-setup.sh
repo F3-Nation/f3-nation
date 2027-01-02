@@ -53,7 +53,7 @@ echo "  ────────────────────────
 # ── Step 1: Copy per-directory env files ─────────────────────────────────────
 echo "  → Copying .env.example files..."
 _env_ts=$(date +%Y%m%d%H%M%S)
-for dir in apps/api apps/auth apps/map apps/me apps/admin apps/homepage apps/region-pages apps/slackbot packages/api packages/db; do
+for dir in apps/api apps/identity apps/map apps/me apps/admin apps/homepage apps/region-pages apps/slackbot packages/api packages/db; do
   if [ -f "$dir/.env" ]; then
     mv "$dir/.env" "$dir/.env.bak.$_env_ts"
     echo "     $dir/.env backed up → $dir/.env.bak.$_env_ts"
@@ -73,28 +73,6 @@ for var in F3_CONTAINER_PREFIX F3_ADMIN_PORT F3_ME_PORT; do
     echo "$var=${!var}" >>packages/db/.env
   fi
 done
-
-# ── Step 1b: Generate AUTH_JWT_PRIVATE_KEY for apps/auth ─────────────────────
-if grep -q '\.\.\.' apps/auth/.env 2>/dev/null; then
-  if command -v openssl >/dev/null 2>&1; then
-    KEY=$(openssl genrsa 2048 2>/dev/null | \
-          openssl pkcs8 -topk8 -nocrypt -outform PEM | \
-          awk 'NR>1{printf "\\n"} {printf "%s", $0}')
-    KEY="${KEY%\\n}"
-    # Per-run temp file beside .env: parallel checkouts don't share it, and the rename is atomic.
-    AUTH_ENV_TMP=$(mktemp apps/auth/.env.tmp.XXXXXX)
-    if ! { grep -v '^AUTH_JWT_PRIVATE_KEY=' apps/auth/.env; printf 'AUTH_JWT_PRIVATE_KEY="%s"\n' "$KEY"; } > "$AUTH_ENV_TMP" \
-      || ! mv "$AUTH_ENV_TMP" apps/auth/.env; then
-      rm -f "$AUTH_ENV_TMP"
-      echo "     ERROR: could not write AUTH_JWT_PRIVATE_KEY to apps/auth/.env"
-      exit 1
-    fi
-    echo "     Generated AUTH_JWT_PRIVATE_KEY in apps/auth/.env"
-  else
-    echo "     WARNING: openssl not found — AUTH_JWT_PRIVATE_KEY left as placeholder in apps/auth/.env"
-    echo "     Fix manually: openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -outform PEM"
-  fi
-fi
 
 # Safety: refuse to migrate/seed against a non-local database
 if ! grep -q "^DATABASE_URL=postgresql://f3local:f3local@localhost:$PG_PORT/" packages/db/.env; then
@@ -177,7 +155,7 @@ echo "    Mailpit   → http://localhost:${F3_MAILPIT_UI_PORT:-8025}  (all outbo
 if [ -n "${F3_MAP_PORT:-}" ]; then
   echo ""
   echo "  This checkout uses its own ports (saved in the root .env):"
-  echo "    Map ${F3_MAP_PORT} · API ${F3_API_PORT} · Admin ${F3_ADMIN_PORT} · Me ${F3_ME_PORT} · Auth ${F3_AUTH_PORT} · Homepage ${F3_HOMEPAGE_PORT} · Region pages ${F3_REGION_PAGES_PORT} · Slackbot ${F3_SLACKBOT_PORT}"
+  echo "    Map ${F3_MAP_PORT} · API ${F3_API_PORT} · Admin ${F3_ADMIN_PORT} · Me ${F3_ME_PORT} · Auth2 ${F3_AUTH_PORT} (Docker) · Auth provider ${F3_PROVIDER_PORT} · Homepage ${F3_HOMEPAGE_PORT} · Region pages ${F3_REGION_PAGES_PORT} · Slackbot ${F3_SLACKBOT_PORT}"
   echo "    pnpm dev picks them up. When starting one app on its own, export them first:"
   echo "      set -a; . ./.env; set +a"
 fi
