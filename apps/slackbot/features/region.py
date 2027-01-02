@@ -53,6 +53,8 @@ def _valid_twitter_url(host: str, path: str) -> bool:
     return is_twitter and not path.startswith("/intent") and "/status/" not in path
 
 
+LEGACY_HANDLE = re.compile(r"@[A-Za-z0-9_](?:[A-Za-z0-9_.]{0,28}[A-Za-z0-9_])?")
+
 SOCIAL_URL_FIELDS = (
     (
         actions.REGION_TWITTER,
@@ -60,6 +62,7 @@ SOCIAL_URL_FIELDS = (
         "Region Twitter",
         _valid_twitter_url,
         "Please enter a valid X/Twitter URL (e.g. https://x.com/f3nation)",
+        "https://x.com/",
     ),
     (
         actions.REGION_FACEBOOK,
@@ -67,6 +70,7 @@ SOCIAL_URL_FIELDS = (
         "Region Facebook",
         _valid_facebook_url,
         "Please enter a valid Facebook URL (e.g. https://www.facebook.com/f3nation)",
+        "https://www.facebook.com/",
     ),
     (
         actions.REGION_INSTAGRAM,
@@ -74,6 +78,7 @@ SOCIAL_URL_FIELDS = (
         "Region Instagram",
         _valid_instagram_url,
         "Please enter a valid Instagram URL (e.g. https://www.instagram.com/f3nation)",
+        "https://www.instagram.com/",
     ),
 )
 
@@ -120,6 +125,79 @@ def _clean_social_url(value: str | None, is_valid: Callable[[str, str], bool]) -
         return trimmed, False
     path = _resolved_path(parsed.path).rstrip("/")
     return trimmed, is_valid(host, path)
+
+
+def _legacy_handle_url(value: str, url_prefix: str) -> str | None:
+    """Turn a recognizable stored legacy @handle into the matching profile URL."""
+    if not LEGACY_HANDLE.fullmatch(value):
+        return None
+    return f"{url_prefix}{value[1:]}"
+
+
+def _stored_social_values(region_record: SlackSettings | None) -> dict[str, str | None]:
+    org_id = safe_get(region_record, "org_id")
+    if not org_id:
+        return {}
+    org_record: Org | None = DbManager.get(Org, org_id)
+    if not org_record:
+        return {}
+    return {field: getattr(org_record, field, None) for _, field, *_ in SOCIAL_URL_FIELDS}
+
+
+def _resolve_social_value(
+    value: str | None,
+    stored: str | None,
+    is_valid: Callable[[str, str], bool],
+    handle_prefix: str,
+    error: str,
+) -> tuple[str | None, str | None]:
+    cleaned, valid = _clean_social_url(value, is_valid)
+    if valid:
+        return cleaned, None
+    trimmed = value.strip() if isinstance(value, str) else ""
+    if isinstance(stored, str) and trimmed and trimmed == stored.strip():
+        normalized = _legacy_handle_url(trimmed, handle_prefix)
+        if normalized:
+            normalized_url, normalized_valid = _clean_social_url(normalized, is_valid)
+            if normalized_valid:
+                return normalized_url, None
+        # An unchanged stored value that isn't a URL mustn't block unrelated edits.
+        return stored, None
+    return None, error
+
+
+def _resolve_social_fields(
+    form_data: dict, region_record: SlackSettings | None
+) -> tuple[dict[str, str | None], dict[str, str]]:
+    values: dict[str, str | None] = {}
+    errors: dict[str, str] = {}
+    stored_values: dict[str, str | None] | None = None
+    for action, field, label, is_valid, guidance, handle_prefix in SOCIAL_URL_FIELDS:
+        submitted = safe_get(form_data, action)
+        cleaned, valid = _clean_social_url(submitted, is_valid)
+        if valid:
+            values[field] = cleaned
+            continue
+        if stored_values is None:
+            stored_values = _stored_social_values(region_record)
+        resolved, error = _resolve_social_value(
+            submitted,
+            stored_values.get(field),
+            is_valid,
+            handle_prefix,
+            f"{label} isn't valid. {guidance}.",
+        )
+        if error:
+            errors[action] = error
+        else:
+            values[field] = resolved
+    return values, errors
+
+
+def region_social_errors(body: dict, region_record: SlackSettings | None = None) -> dict[str, str]:
+    """Inline errors for invalid social values; unchanged stored legacy values pass."""
+    form_data = REGION_FORM.get_selected_values(body)
+    return _resolve_social_fields(form_data, region_record)[1]
 
 
 def build_region_form(
@@ -220,18 +298,12 @@ def handle_region_edit(body: dict, client: WebClient, logger: Logger, context: d
         )
         return
 
-    social_fields: dict[str, str | None] = {}
-    invalid_social: list[str] = []
-    for action, field, label, is_valid, guidance in SOCIAL_URL_FIELDS:
-        value, valid = _clean_social_url(safe_get(form_data, action), is_valid)
-        social_fields[field] = value
-        if not valid:
-            invalid_social.append(f"{label} isn't valid. {guidance}.")
-    if invalid_social:
+    social_fields, social_errors = _resolve_social_fields(form_data, region_record)
+    if social_errors:
         send_error_response(
             body,
             client,
-            "Your changes weren't saved: " + " ".join(invalid_social) + " Leave a field blank to clear it.",
+            "Your changes weren't saved: " + " ".join(social_errors.values()) + " Leave a field blank to clear it.",
         )
         return
 

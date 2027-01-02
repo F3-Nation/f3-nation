@@ -5,7 +5,7 @@ Slack, storage, the API client and the admin, member and inactive-account lookup
 
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -50,6 +50,7 @@ VALID_SOCIAL_URLS = [
     (actions.REGION_TWITTER, "twitter", "https://twitter.com"),
     (actions.REGION_TWITTER, "twitter", "https://x.com/"),
     (actions.REGION_TWITTER, "twitter", "https://x.com/foo/../f3nation"),
+    (actions.REGION_TWITTER, "twitter", "https://x.com/intent/../f3nation"),
     (actions.REGION_FACEBOOK, "facebook", "https://facebook.com/f3nation"),
     (actions.REGION_FACEBOOK, "facebook", "https://www.facebook.com/f3nation"),
     (actions.REGION_FACEBOOK, "facebook", "https://m.facebook.com/f3nation"),
@@ -100,6 +101,8 @@ INVALID_SOCIAL_URLS = [
     (actions.REGION_INSTAGRAM, "https://instagram.com/p/abc123"),
     (actions.REGION_INSTAGRAM, "https://instagram.com/explore"),
     (actions.REGION_INSTAGRAM, "https://instagram.com/stories/user/123"),
+    (actions.REGION_INSTAGRAM, "https://instagram.com/foo/../reel/123"),
+    (actions.REGION_INSTAGRAM, "https://instagram.com/foo/%2e%2e/reel/123"),
     (actions.REGION_INSTAGRAM, "https://instagram"),
     (actions.REGION_INSTAGRAM, "https://www.instagram"),
 ]
@@ -113,6 +116,7 @@ class RegionForm:
         self.send_error = MagicMock()
         self.logger = MagicMock()
         self.inactive_ids = set()
+        self.stored_org = SimpleNamespace(twitter=None, facebook=None, instagram=None)
         # User 44 is an admin the submitter unticked; user 99 has no Slack account in the workspace.
         self.admins = [
             (SimpleNamespace(id=41), SimpleNamespace(slack_id="U_ACTING", user_id=41)),
@@ -125,13 +129,14 @@ class RegionForm:
         monkeypatch.setattr(region, "send_error_response", self.send_error)
         monkeypatch.setattr(region, "get_admin_users", lambda org_id, slack_team_id: self.admins)
         monkeypatch.setattr(region, "get_user", lambda slack_id, *_: SimpleNamespace(user_id=F3_IDS[slack_id]))
+        monkeypatch.setattr(region.DbManager, "get", lambda model, org_id: self.stored_org)
         monkeypatch.setattr(
             region,
             "inactive_user_names",
             lambda users: [f"<!channel> {user.user_id}" for user in users if user.user_id in self.inactive_ids],
         )
 
-    def submit(self, texts=None, logo=False):
+    def body_for(self, texts=None, logo=False):
         values = {
             action: {action: {"type": "plain_text_input", "value": value}}
             for action, value in {**TEXT_VALUES, **(texts or {})}.items()
@@ -145,11 +150,25 @@ class RegionForm:
         values[actions.REGION_LOGO] = {
             actions.REGION_LOGO: {"type": "file_input", "files": [LOGO_FILE] if logo else []}
         }
-        self.body = {"user": {"id": "U_ACTING"}, "view": {"id": "V1", "state": {"values": values}, "blocks": []}}
+        return {"user": {"id": "U_ACTING"}, "view": {"id": "V1", "state": {"values": values}, "blocks": []}}
+
+    def submit(self, texts=None, logo=False):
+        self.body = self.body_for(texts, logo)
         self.client = MagicMock()
         region.handle_region_edit(
             self.body, self.client, self.logger, {}, SimpleNamespace(org_id=7, team_id="T_SYNTHETIC")
         )
+
+    def route(self, texts=None, logo=False):
+        from main import main_response
+
+        self.body = self.body_for(texts, logo)
+        self.body.update(type="view_submission", team={"id": "T_SYNTHETIC"})
+        self.body["view"]["callback_id"] = actions.REGION_CALLBACK_ID
+        self.client = MagicMock()
+        self.ack = MagicMock()
+        with patch("main.get_region_record", return_value=SimpleNamespace(org_id=7, team_id="T_SYNTHETIC")):
+            main_response(self.body, self.logger, self.client, self.ack, {})
 
     def saved(self):
         self.api.patch.assert_called_once()
@@ -247,19 +266,88 @@ def test_invalid_social_url_is_rejected_before_upload_or_save(form, action, valu
     )
 
 
-def test_a_legacy_social_handle_must_be_replaced_or_cleared(form):
-    form.submit(
-        {
-            actions.REGION_NAME: "Renamed Region",
-            actions.REGION_TWITTER: " @oldregion ",
-        }
-    )
+@pytest.mark.parametrize(
+    ("action", "field", "stored", "expected"),
+    [
+        (actions.REGION_TWITTER, "twitter", "@oldregion", "https://x.com/oldregion"),
+        (actions.REGION_FACEBOOK, "facebook", "@oldregion", "https://www.facebook.com/oldregion"),
+        (actions.REGION_INSTAGRAM, "instagram", "@oldregion", "https://www.instagram.com/oldregion"),
+    ],
+)
+def test_a_stored_legacy_handle_is_normalized_to_a_full_url(form, action, field, stored, expected):
+    setattr(form.stored_org, field, stored)
+    form.submit({actions.REGION_NAME: "Renamed Region", action: stored})
+    saved = form.saved()
+    assert saved[field] == expected
+    assert saved["name"] == "Renamed Region"
+    form.send_error.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("action", "field", "stored"),
+    [
+        (actions.REGION_TWITTER, "twitter", "f3region"),
+        (actions.REGION_FACEBOOK, "facebook", "synthetic page"),
+        (actions.REGION_INSTAGRAM, "instagram", "synthetic.ig"),
+    ],
+)
+def test_an_unchanged_unrecognizable_stored_social_value_does_not_block_edits(form, action, field, stored):
+    setattr(form.stored_org, field, stored)
+    form.submit({actions.REGION_DESCRIPTION: "Updated description", action: stored})
+    saved = form.saved()
+    assert saved[field] == stored
+    assert saved["description"] == "Updated description"
+    form.send_error.assert_not_called()
+
+
+def test_a_changed_legacy_handle_is_rejected(form):
+    form.stored_org.twitter = "@oldregion"
+    form.submit({actions.REGION_TWITTER: "@newregion"})
     form.upload.assert_not_called()
     form.api.patch.assert_not_called()
     assert form.shown_error() == (
         "Your changes weren't saved: Region Twitter isn't valid. "
         "Please enter a valid X/Twitter URL (e.g. https://x.com/f3nation). Leave a field blank to clear it."
     )
+
+
+def test_router_returns_inline_errors_for_a_new_invalid_link_without_saving(form):
+    form.route(
+        {
+            actions.REGION_DESCRIPTION: "Updated description",
+            actions.REGION_TWITTER: "https://x.com/user/status/12345",
+        },
+        logo=True,
+    )
+    form.ack.assert_called_once_with(
+        response_action="errors",
+        errors={
+            actions.REGION_TWITTER: (
+                "Region Twitter isn't valid. Please enter a valid X/Twitter URL (e.g. https://x.com/f3nation)."
+            )
+        },
+    )
+    form.api.patch.assert_not_called()
+    form.upload.assert_not_called()
+    form.send_error.assert_not_called()
+
+
+def test_router_acks_normally_and_saves_a_valid_submission(form):
+    form.route({actions.REGION_DESCRIPTION: "Updated description"})
+    form.ack.assert_called_once_with()
+    saved = form.saved()
+    assert saved["description"] == "Updated description"
+    form.send_error.assert_not_called()
+
+
+def test_router_lets_an_unchanged_stored_legacy_value_through(form):
+    form.stored_org.twitter = "f3region"
+    form.route({actions.REGION_DESCRIPTION: "Updated description", actions.REGION_TWITTER: "f3region"})
+    form.ack.assert_called_once_with()
+    saved = form.saved()
+    assert saved["twitter"] == "f3region"
+    assert saved["description"] == "Updated description"
+    form.send_error.assert_not_called()
 
 
 def test_every_invalid_social_field_is_named(form):
