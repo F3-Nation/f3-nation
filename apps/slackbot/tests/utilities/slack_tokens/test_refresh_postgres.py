@@ -785,6 +785,7 @@ def test_rejected_or_failed_reinstall_keeps_block(isolated_postgres, rotator, mo
     assert not refresh.save_bot_locked(_offered(expires_at=_now()), team_id=TEAM_ID)
     expiry = _now() + timedelta(hours=12)
     assert not refresh.save_bot_locked(_offered(expires_at=expiry, refresh_token=None), team_id=TEAM_ID)
+    assert not refresh.save_bot_locked(_offered(expires_at=expiry, token=""), team_id=TEAM_ID)
     assert not refresh.save_bot_locked(_offered(expires_at=expiry, token=STORED_TOKEN), team_id=TEAM_ID)
     _fail_token_commits(monkeypatch, 1)
     with pytest.raises(refresh.TokenSaveError):

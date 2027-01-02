@@ -241,10 +241,12 @@ refreshes earlier than its window.
   `invalid_refresh_token`, `app_uninstalled` or `tokens_revoked` THEN the
   first rejection logs a failure and blocks the installation under its lock.
   A sweep that encounters the rejection fails after completing its other work.
-  Later sweeps count the block separately without failing. Bolt and Python
-  clients, including member sync, do not use the rejected credentials.
+  Later sweeps count the block separately without failing. Once the block
+  commits, new Bolt and Python token lookups, including member sync, return
+  no credentials. Clients that already hold a token can still use it.
   Timeouts, rate limits, server errors, failed writes and decryption errors
-  do not establish a block. A rejected or rolled-back save leaves the block
+  do not establish a block. If recording the block fails, the getter and Bolt
+  can still fall back to the stored token. A rejected or rolled-back save leaves the block
   intact. Saving a different access token and a refresh token under the
   expiry guard clears both fields in the same transaction.
 
