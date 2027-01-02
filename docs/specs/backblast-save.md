@@ -106,8 +106,10 @@ rules.
   timestamp, and the Q is told it was saved only once the save succeeds.
 - **AC-8 — Slack, refusal:** GIVEN the API refuses a save (a 4xx answer),
   WHEN a new backblast was just posted, THEN the post is deleted and the Q is
-  told it wasn't saved, with the API's reason; WHEN it was an edit, THEN the
-  message keeps the edited text and the Q is told the changes weren't saved.
+  told it wasn't saved, with the API's reason; WHEN deleting the post fails,
+  THEN the Q is told the unsaved message remains, with a link to it, and to
+  delete it before trying again; WHEN it was an edit, THEN the message keeps
+  the edited text and the Q is told the changes weren't saved.
 - **AC-8a — Slack, inactive attendee:** GIVEN an attendee whose F3 account is
   inactive, WHEN a backblast is submitted, THEN nothing is posted or saved and
   the Q is told that attendee's name, to remove them or have them reactivate.
@@ -169,8 +171,9 @@ edit a backblast stays in the Slack app, as
 - `slack.backblast.save_outcome_unknown` (error): the API didn't answer or
   answered with a server error, with the event id (or the org id for a new
   workout), HTTP status (0 for no answer) and the cause's type.
-- `slack.backblast.unsaved_post_delete_failed` (warning): the post of a failed
-  save couldn't be deleted.
+- `slack.backblast.unsaved_post_delete_failed` (error): the post of a failed
+  save couldn't be deleted, with the event id and the post's channel and Slack
+  `ts`.
 - `slack.backblast.edit_button_update_failed` (error): an unscheduled
   backblast saved but its Edit button couldn't get the new event's id.
 - `slack.backblast.record_cross_post_failed` (error): a copy was posted in

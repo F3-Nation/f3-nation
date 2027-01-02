@@ -962,12 +962,20 @@ def _is_refusal(error: F3ApiError) -> bool:
     return 400 <= error.status_code < 500
 
 
-def _save_failed_message(error: F3ApiError, outcome: str) -> str:
+def _posted_message_identity(team_id: str | None, channel: str, ts: str) -> str:
+    """Where a still-posted unsaved message is, using only the Slack ids from the post response."""
+    if team_id:
+        return f"<#{channel}> (<slack://channel?team={team_id}&id={channel}&ts={ts}|open the message>)"
+    return f"<#{channel}> (message ts {ts})"
+
+
+def _save_failed_message(error: F3ApiError, outcome: str, post_identity: str | None = None) -> str:
     """What the user is told when a save didn't go through.
 
     `outcome` is `removed` (a new post was taken down), `edited` (the message was
     already updated), `unposted` (nothing was posted) or `left_posted` (a new post
-    couldn't be taken down).
+    couldn't be taken down). `post_identity` locates a post left behind in the Q's
+    own workspace.
     """
     if not _is_refusal(error):
         return (
@@ -981,6 +989,11 @@ def _save_failed_message(error: F3ApiError, outcome: str) -> str:
     elif outcome == "edited":
         message += " The posted message shows your changes, but they were not saved."
     elif outcome == "left_posted":
+        if post_identity:
+            return message + (
+                f" Its unsaved message remains posted in Slack in {post_identity} and couldn't be removed."
+                " Delete it before trying again."
+            )
         return message + (
             " Its post in that region's Slack couldn't be removed, so ask one of that region's admins to delete it"
             " before trying again."
@@ -997,7 +1010,13 @@ def _refusal_reason(error: F3ApiError) -> str:
 
 
 def _save_or_report(
-    fields: dict, body: dict, client: WebClient, logger: Logger, posted: dict | None, edited: bool = False
+    fields: dict,
+    body: dict,
+    client: WebClient,
+    logger: Logger,
+    posted: dict | None,
+    edited: bool = False,
+    team_id: str | None = None,
 ) -> dict | None:
     """Save the backblast, or tell the user it wasn't saved and return None.
 
@@ -1026,17 +1045,26 @@ def _save_or_report(
             },
         )
         outcome = "edited" if edited else "unposted"
+        post_identity = None
         if refused and posted and posted.get("channel") and posted.get("ts"):
             try:
                 client.chat_delete(channel=posted["channel"], ts=posted["ts"])
                 outcome = "removed"
             except Exception:
-                logger.warning(
+                outcome = "left_posted"
+                logger.error(
                     "slack.backblast.unsaved_post_delete_failed",
-                    extra={"json_fields": {"event_instance_id": fields.get("eventInstanceId")}},
+                    extra={
+                        "json_fields": {
+                            "event_instance_id": fields.get("eventInstanceId"),
+                            "channel": posted["channel"],
+                            "ts": posted["ts"],
+                        }
+                    },
                     exc_info=True,
                 )
-        send_error_response(body=body, client=client, error=_save_failed_message(error, outcome))
+                post_identity = _posted_message_identity(team_id, posted["channel"], posted["ts"])
+        send_error_response(body=body, client=client, error=_save_failed_message(error, outcome, post_identity))
         return None
 
 
@@ -1405,6 +1433,7 @@ COUNT: {count}
             client,
             logger,
             posted=None,
+            team_id=region_record.team_id,
         )
         if saved is None:
             return
@@ -1531,6 +1560,7 @@ COUNT: {count}
         logger,
         posted=posted_message,
         edited=create_or_edit == "edit" and edited_in_place,
+        team_id=region_record.team_id,
     )
     if saved is None:
         return
