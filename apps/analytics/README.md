@@ -59,6 +59,16 @@ path and data until consumer owners sign off; after cutover, do not continue
 dual-publishing pointers. A synthetic DuckDB/fake-GCS integration test is not
 live SQL, IAM, or GCS evidence.
 
+## Award automatic achievements
+
+`analytics-etl award-achievements` reads the current Analytics release, works out
+who met each automatic achievement, and saves the awards through the F3 API. It
+uses no database connection. See the
+[operator procedure](../../docs/ANALYTICS_ETL_OPERATIONS.md#award-automatic-achievements)
+for its settings and options, and the
+[achievement awards spec](../../docs/specs/achievement-awards.md#how-the-award-job-counts)
+for what counts.
+
 ## Error reporting
 
 ETL `ERROR` logs can be forwarded to PostHog. Reporting stays off unless

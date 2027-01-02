@@ -50,6 +50,8 @@ const periodOf = (
  * period. `apps/slackbot/scripts/award_achievements.py` computes the same key
  * for automatic awards: change both together, or an award given one way stops
  * blocking the other.
+ * `apps/analytics/analytics/achievements.py` counts over the same periods, so a
+ * change to where one starts or ends must be made there too.
  */
 export const getAwardPeriod = (
   cadence: AchievementCadence | null,

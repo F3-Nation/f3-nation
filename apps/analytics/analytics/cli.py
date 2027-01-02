@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import argparse
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Mapping, cast
 
 from google.cloud import storage  # type: ignore[import-untyped]
 from google.cloud.storage import Client as StorageClient  # type: ignore[import-untyped]
 
+from .award_achievements import EARLIEST_FROM, SOURCES, AwardOptions, award_achievements, central_date
 from .duckdb import connect
 from .error_tracking import install_error_tracking
 from .logging import JsonLogger
@@ -25,7 +26,7 @@ from .release_gc import (
     utc_now,
 )
 from .run_id import RunId
-from .settings import PointerSettings, Settings
+from .settings import AwardSettings, PointerSettings, Settings
 
 
 def cloud_run_context(environ: Mapping[str, str]) -> dict[str, str]:
@@ -125,6 +126,23 @@ def main() -> int:
     gc_parser.add_argument("--keep-latest", type=int, default=DEFAULT_KEEP_LATEST)
     gc_parser.add_argument("--max-releases", type=int, default=DEFAULT_MAX_RELEASES)
     gc_parser.add_argument("--apply", action="store_true", help="delete; without this flag only the plan is logged")
+    award_parser = commands.add_parser(
+        "award-achievements", help="award automatic achievements from the current analytics release"
+    )
+    award_parser.add_argument("--dry-run", action="store_true", help="log who-met-it counts and save nothing")
+    award_parser.add_argument("--achievement-id", type=int, metavar="ID", help="award only this achievement")
+    award_parser.add_argument(
+        "--from",
+        dest="since",
+        type=date.fromisoformat,
+        metavar="DATE",
+        help="recompute every period that ended on or after this date (YYYY-MM-DD), not only recent ones",
+    )
+    award_parser.add_argument(
+        "--source",
+        choices=SOURCES,
+        help="stored on each new award; auto when omitted, but required to save awards with --from",
+    )
     for command_parser in (preflight, run_parser, export_parser):
         command_parser.add_argument(
             "--materialization", action="append", dest="command_materializations", metavar="NAME"
@@ -147,6 +165,15 @@ def main() -> int:
             parser.error("--keep-latest must be >= 0")
         if args.max_releases < 1:
             parser.error("--max-releases must be >= 1")
+    if args.command == "award-achievements":
+        if args.achievement_id is not None and args.achievement_id < 1:
+            parser.error("--achievement-id must be >= 1")
+        if args.since is not None:
+            if not EARLIEST_FROM <= args.since <= central_date(utc_now()):
+                parser.error(f"--from must be between {EARLIEST_FROM} and today")
+            # Awards saved as `auto` can be announced, so a long backfill must never get that source by omission.
+            if args.source is None and not args.dry_run:
+                parser.error("--from requires --source unless --dry-run is set")
     logger = JsonLogger()
     run_id = RunId.create()
     try:
@@ -162,6 +189,7 @@ def main() -> int:
                 "diagnostics-ctas-events",
                 "rollback-pointer",
                 "gc-releases",
+                "award-achievements",
                 "run",
             )
             else select_materializations(
@@ -199,6 +227,16 @@ def main() -> int:
                     gc_failed = True
                     logger.error("analytics.etl.release_gc_failed", error, product=product)
             if gc_failed:
+                return 1
+        elif args.command == "award-achievements":
+            succeeded = award_achievements(
+                AwardSettings.from_env(),
+                _storage_client(),
+                AwardOptions(args.dry_run, args.achievement_id, args.since, args.source or "auto"),
+                now=utc_now(),
+                logger=logger,
+            )
+            if not succeeded:
                 return 1
         elif args.command == "preflight":
             settings = Settings.from_env()

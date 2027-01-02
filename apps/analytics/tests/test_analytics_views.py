@@ -176,7 +176,7 @@ def test_connector_shaped_metadata_materializes_with_registry_schema(tmp_path: P
             "SELECT id, meta, ao_meta, region_meta FROM read_parquet(?) ORDER BY id",
             [str(artifacts.parquet_files[0])],
         ).fetchall()
-        assert values == [(1, None, "null", None), (4, "null", "null", None)]
+        assert values == [(1, None, "null", None), (2, "{}", "null", None), (4, "null", "null", None)]
     elif name == "attendance_info":
         values = db.execute(
             "SELECT id, attendance_meta FROM read_parquet(?) ORDER BY id",
@@ -381,7 +381,7 @@ def test_event_and_future_boundary_aggregations_and_planned_q_grain():
     db = fixture()
     events = run(db, "event_info")
     events_by_id = {row[0]: row for row in events}
-    assert set(events_by_id) == {1, 4}
+    assert set(events_by_id) == {1, 2, 4}
     row = events_by_id[1]
     assert row[20:38] == (
         50,
@@ -444,10 +444,37 @@ def test_event_info_publishes_type_and_tag_ids_sorted_by_id(tmp_path: Path):
 
     assert values == [
         (1, [1, 2, 3], [1, 2, 3], ["Bootcamp", "Ruck", "Run"], ["Convergence", "Pre-Workout", "VQ"]),
+        (2, [], [], None, None),
         (4, [], [], None, None),
         (8, [2], [], ["Bootcamp"], None),
         (9, [], [3], None, ["Convergence"]),
     ]
+
+
+def test_event_info_includes_events_with_recorded_attendance_but_no_saved_pax_count():
+    db = fixture()
+    db.execute(
+        "INSERT INTO pg.public.event_instances (id, org_id, start_date, pax_count, is_active) VALUES "
+        "(8, 50, '2026-08-25', NULL, true), "  # two people recorded
+        "(9, 50, '2026-08-25', 0, true), "  # a saved count wins, even zero
+        "(10, 50, '2026-08-25', NULL, true), "  # only a planned sign-up
+        "(11, 50, '2026-08-25', NULL, false)"  # inactive
+    )
+    db.executemany(
+        "INSERT INTO pg.public.attendance VALUES (?, ?, ?, '{}', NULL, NULL, ?, 'pax')",
+        [
+            (21, 1, 8, False),
+            (22, 2, 8, False),
+            (23, 1, 8, True),
+            (24, 1, 9, False),
+            (25, 1, 10, True),
+            (26, 1, 11, False),
+        ],
+    )
+
+    counts = {row[0]: row[11:13] for row in run(db, "event_info")}
+
+    assert counts == {1: (10, 2), 2: (1, 2), 4: (5, 2), 8: (2, None), 9: (0, None)}
 
 
 def test_attendance_and_missing_backblast_null_and_date_semantics():

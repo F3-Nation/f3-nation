@@ -627,6 +627,7 @@ dependencies = [
     { name = "posthog" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pytz" },
+    { name = "requests" },
 ]
 
 [package.dev-dependencies]
@@ -643,6 +644,7 @@ requires-dist = [
     { name = "posthog", specifier = "==8.20.1" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.10" },
     { name = "pytz", specifier = "==2026.6" },
+    { name = "requests", specifier = "==2.34.2" },
 ]
 
 [package.metadata.requires-dev]

@@ -238,6 +238,51 @@ on, deleted objects become noncurrent versions that still cost storage until a
 noncurrent-version lifecycle rule removes them; soft delete likewise keeps them recoverable, and
 billed, for the bucket's soft-delete window.
 
+## Award automatic achievements
+
+`analytics-etl award-achievements` works out who met each nation-wide automatic
+achievement from the current Analytics release and saves the awards through the
+F3 API. What it counts is in the
+[achievement awards spec](specs/achievement-awards.md#how-the-award-job-counts).
+It reads `current.json` and the current release, writes nothing to the bucket, and
+never connects to the database.
+
+It needs `ANALYTICS_ENVIRONMENT`, Application Default Credentials with
+`storage.objects.get` on the `analytics/` product root, and `F3_API_KEY`: an API
+key whose only role is `achievement_awards`. The bucket and the API address follow
+from the environment, so awards worked out from nonprod data can't be saved in
+production. `F3_API_BASE_URL` is only for `local`, where it must be a localhost
+address.
+
+Start with a dry run, which logs how many users met each rule and saves nothing. Even
+a dry run refuses a release that is
+[too old](specs/achievement-awards.md#how-the-award-job-counts), and nothing publishes
+nonprod on a schedule, so publish a nonprod Analytics release first if needed:
+
+```bash
+ANALYTICS_ENVIRONMENT=nonprod \
+  uv --directory apps/analytics run analytics-etl award-achievements --dry-run
+```
+
+- `--achievement-id ID` runs one achievement.
+- `--from YYYY-MM-DD` reaches back to every period that ended on or after the date.
+  Without `--dry-run` it also needs `--source`: use `backfill` for past periods, so
+  that whatever announces awards can leave them out. The run also covers current periods
+  and lifetime, and saves those with the same source. Run the command without `--from`
+  first, so awards that are new today are already saved as `auto`.
+
+Running it again is safe: an award that already exists is left unchanged. It exits
+non-zero when it can't start, or when any achievement fails; the others are still
+awarded. Fix the cause and run it again:
+
+- A refused release, unreadable rules or a failed achievement logs a `reason`.
+  `release_unavailable` means the bucket refused or lacked a file: check access to it.
+  `release_invalid` means a file isn't what was published.
+- `analytics.achievements.achievement_not_listed` means the id given isn't an active,
+  nation-wide, automatic achievement.
+- `analytics.etl.cli_failed` logs only the error's type and where it was raised. Check
+  the settings and the credentials.
+
 ## Publication, CAS, and rollback
 
 The publication order is: create-only Parquet and golden objects; validate
