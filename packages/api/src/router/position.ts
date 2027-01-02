@@ -26,6 +26,8 @@ import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
 import { getEditableOrgIdsForUser } from "../get-editable-org-ids";
 import { paginationFields, resolvePagination } from "../lib/pagination";
+import { getPgError, isForeignKeyViolationError } from "../lib/user";
+import { logError, logWarn } from "../logger";
 import { editorProcedure, protectedProcedure } from "../shared";
 
 export const positionRouter = {
@@ -781,18 +783,6 @@ export const positionRouter = {
       // Get all position IDs being updated
       const positionIds = input.assignments.map((a) => a.positionId);
 
-      // Delete existing assignments for these positions in this org
-      if (positionIds.length > 0) {
-        await ctx.db
-          .delete(schema.positionsXOrgsXUsers)
-          .where(
-            and(
-              eq(schema.positionsXOrgsXUsers.orgId, input.orgId),
-              inArray(schema.positionsXOrgsXUsers.positionId, positionIds),
-            ),
-          );
-      }
-
       // Build new assignments
       const newAssignments: {
         positionId: number;
@@ -810,12 +800,51 @@ export const positionRouter = {
         }
       }
 
-      // Insert new assignments
-      if (newAssignments.length > 0) {
-        await ctx.db.insert(schema.positionsXOrgsXUsers).values(newAssignments);
+      let assignmentCount: number;
+      try {
+        assignmentCount = await ctx.db.transaction(async (tx) => {
+          // Delete existing assignments for these positions in this org
+          if (positionIds.length > 0) {
+            await tx
+              .delete(schema.positionsXOrgsXUsers)
+              .where(
+                and(
+                  eq(schema.positionsXOrgsXUsers.orgId, input.orgId),
+                  inArray(schema.positionsXOrgsXUsers.positionId, positionIds),
+                ),
+              );
+          }
+
+          // Insert new assignments
+          if (newAssignments.length > 0) {
+            await tx.insert(schema.positionsXOrgsXUsers).values(newAssignments);
+          }
+
+          return newAssignments.length;
+        });
+      } catch (error) {
+        if (error instanceof ORPCError) throw error;
+        if (isForeignKeyViolationError(error)) {
+          logWarn("api.position.update_assignments_missing_reference", {
+            orgId: input.orgId,
+            constraint: getPgError(error)?.constraint_name,
+          });
+          throw new ORPCError("CONFLICT", {
+            message:
+              "One or more position assignments refer to a missing position or user",
+          });
+        }
+        logError(
+          "api.position.update_assignments_failed",
+          { orgId: input.orgId },
+          error,
+        );
+        throw new ORPCError("INTERNAL_SERVER_ERROR", {
+          message: "Unable to update position assignments",
+        });
       }
 
-      return { success: true, assignmentCount: newAssignments.length };
+      return { success: true, assignmentCount };
     }),
 
   addAssignment: editorProcedure
