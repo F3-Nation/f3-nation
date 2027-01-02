@@ -188,8 +188,25 @@ def test_one_achievement_can_be_awarded_alone(api, publish, award):  # noqa: F81
     publish(winter_events)
     api.responses = [(200, {"achievements": [rule(7), rule(8, autoThresholdType="qs")]}), saved(Q), saved(Q)]
 
-    assert award("--achievement-id", "8")[0] == 0
+    code, records = award("--achievement-id", "8")
+
+    assert code == 0
     assert posts(api) == [(PATH_8, [Q], JANUARY, "auto"), (PATH_8, [Q], FEBRUARY, "auto")]
+    (started,) = contexts(records, "analytics.achievements.started")
+    assert started["achievement_id"] == 8
+
+
+def test_a_retried_call_is_logged(api, publish, award, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("analytics.f3_api._RETRY_WAITS_SECONDS", (0,))
+    publish(winter_events)
+    api.responses = [(503, {"message": "Private detail"}), (200, {"achievements": []})]
+
+    code, records = award()
+
+    assert code == 0
+    assert contexts(records, "analytics.achievements.api_retried") == [
+        {"reason": "http_error", "status": 503, "wait_seconds": 0}
+    ]
 
 
 def test_an_achievement_that_is_not_listed_fails_the_run(api, publish, award):  # noqa: F811
@@ -229,9 +246,21 @@ def test_users_are_sent_in_batches_of_500(api, publish, award):  # noqa: F811
 def test_a_failed_achievement_does_not_stop_the_others_but_fails_the_run(api, publish, award):  # noqa: F811
     publish(winter_events)
     api.responses = [
-        (200, {"achievements": [rule(6, autoCadence=None), rule(7), rule(8), rule(9, autoThresholdType="qs")]}),
+        (
+            200,
+            {
+                "achievements": [
+                    # The id is too large for the datasets' integer columns, so the query itself fails.
+                    rule(5, autoFilters={"include": [{"event_type_id": [2**40]}]}),
+                    rule(6, autoCadence=None),
+                    rule(7),
+                    rule(8),
+                    rule(9, autoThresholdType="qs"),
+                ]
+            },
+        ),
         # 7: saves January, then February is refused.
-        saved(PAX, Q),
+        (200, {"awardedUserIds": [PAX], "alreadyAwardedUserIds": [Q], "skippedUserIds": []}),
         (400, {"message": "Private detail"}),
         # 8 and 9 are awarded in full.
         *(saved(Q),) * 4,
@@ -241,12 +270,22 @@ def test_a_failed_achievement_does_not_stop_the_others_but_fails_the_run(api, pu
 
     assert code == 1
     assert [path for path, *_ in posts(api)] == [PATH_7, PATH_7, PATH_8, PATH_8, PATH_9, PATH_9]
+    not_sent = {"earned_on": None, "awarded_count": 0, "already_awarded_count": 0, "skipped_count": 0}
     assert contexts(records, "analytics.achievements.achievement_failed") == [
-        {"achievement_id": 6, "reason": "unsupported_cadence", "status": None, "awarded_count": 0},
-        {"achievement_id": 7, "reason": "http_error", "status": 400, "awarded_count": 2},
+        {"achievement_id": 5, "reason": "query_failed", "status": None} | not_sent,
+        {"achievement_id": 6, "reason": "unsupported_cadence", "status": None} | not_sent,
+        {
+            "achievement_id": 7,
+            "reason": "http_error",
+            "status": 400,
+            "earned_on": FEBRUARY,
+            "awarded_count": 1,
+            "already_awarded_count": 1,
+            "skipped_count": 0,
+        },
     ]
     (finished,) = contexts(records, "analytics.achievements.finished")
-    assert (finished["achievement_count"], finished["failed_count"]) == (4, 2)
+    assert (finished["achievement_count"], finished["failed_count"]) == (5, 3)
 
 
 def test_a_stale_release_awards_nothing(api, publish, award):  # noqa: F811

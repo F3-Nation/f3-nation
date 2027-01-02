@@ -105,11 +105,13 @@ Analytics release, so it needs no database access.
 - **Old data:** the run fails and awards nobody when the current release was
   created more than 36 hours ago. A rollback to an old release counts as old.
 - **Rules it can't read:** an achievement with a missing or unknown cadence,
-  metric, threshold or filter awards nobody and fails the run. Ignoring an unknown
-  filter would count too many events, and awards aren't taken back.
+  metric, threshold or filter, or `posts_at_ao` without an AO to include, awards nobody
+  and fails the run. Ignoring the problem would count too many events, and awards aren't
+  taken back.
 - **Source:** new awards are saved as `auto` unless `--source backfill` is given.
   Saving awards with `--from` requires `--source`, so a long backfill is never
-  saved as `auto` by mistake.
+  saved as `auto` by mistake. The source covers the whole run, including current periods
+  and lifetime.
 - **Dry run:** `--dry-run` logs how many users met each rule and saves nothing. The
   count includes users who already hold the award, because the API doesn't tell
   the job who they are.
@@ -251,7 +253,12 @@ or names:
   total and per period, and, unless it's a dry run, how many were awarded, already
   had it or were skipped.
 - `analytics.achievements.achievement_failed` (error): the reason, the API's status
-  if there was one, and how many awards were saved before it failed.
+  if there was one, the period being sent, and how many users the API confirmed as
+  awarded, already awarded or skipped before it failed. When the API's last answer was
+  lost, more awards may have been saved.
+- `analytics.achievements.api_retried` (warning): an API call failed for a reason that may
+  pass and will be sent again; carries the reason, status and wait. If the lost call had
+  saved awards, the retry counts them as already awarded.
 - `analytics.achievements.release_refused`, `analytics.achievements.rules_unavailable`
   and `analytics.achievements.achievement_not_listed` (errors): the run stopped
   before awarding anyone.

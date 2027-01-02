@@ -24,7 +24,8 @@ from .settings import AwardSettings, Settings
 MAX_RELEASE_AGE = timedelta(hours=36)
 # Backblasts are often saved late, so a period stays open to new awards for a while after it ends.
 LOOKBACK = timedelta(days=35)
-# The API refuses dates before 2000, and the period holding this date can start up to a year before it.
+# The API refuses dates before 2000, and an award is dated the first day of its period: the ISO week holding
+# January 1, 2000 starts in 1999. Starting a year later keeps every period clear of that limit.
 EARLIEST_FROM = date(2001, 1, 1)
 SOURCES = ("auto", "backfill")
 _USERS_PER_CALL = 500
@@ -55,7 +56,13 @@ def award_achievements(
     today = central_date(now)
     since = options.since or today - LOOKBACK
     publisher = GcsPublisher(storage_client, cast(Settings, settings), product=ANALYTICS_PRODUCT)
-    api = F3ApiClient(settings.api_base_url, settings.api_key)
+
+    def log_retry(error: F3ApiError, wait_seconds: int) -> None:
+        logger.warning(
+            "analytics.achievements.api_retried", reason=error.reason, status=error.status, wait_seconds=wait_seconds
+        )
+
+    api = F3ApiClient(settings.api_base_url, settings.api_key, on_retry=log_retry)
     with tempfile.TemporaryDirectory(prefix="achievements-") as workspace:
         try:
             release = read_current_release(publisher, now=now, max_age=MAX_RELEASE_AGE)
@@ -81,6 +88,7 @@ def award_achievements(
             since=since.isoformat(),
             source=options.source,
             dry_run=options.dry_run,
+            achievement_id=options.achievement_id,
         )
         failed_count = 0
         with open_datasets(files) as datasets:
@@ -103,15 +111,17 @@ def _award_one(
     """Award one achievement. A failure is logged and returned, so the run goes on to the next one."""
     achievement_id = achievement.get("id")
     counts = AwardCounts()
+    earned_on: str | None = None
     try:
         if not isinstance(achievement_id, int):
             raise RuleError("missing_id")
         earned = users_who_met(datasets, parse_rule(achievement), today=today, since=since)
         if not options.dry_run:
             for period in earned:
+                earned_on = period.earned_on.isoformat()
                 for start in range(0, len(period.user_ids), _USERS_PER_CALL):
                     user_ids = list(period.user_ids[start : start + _USERS_PER_CALL])
-                    counts += api.award_bulk(achievement_id, user_ids, period.earned_on.isoformat(), options.source)
+                    counts += api.award_bulk(achievement_id, user_ids, earned_on, options.source)
     except (RuleError, F3ApiError, duckdb.Error) as error:
         logger.error(
             "analytics.achievements.achievement_failed",
@@ -119,7 +129,8 @@ def _award_one(
             achievement_id=achievement_id,
             reason=getattr(error, "reason", "query_failed"),
             status=getattr(error, "status", None),
-            awarded_count=counts.awarded,
+            earned_on=earned_on,
+            **_counts_context(counts),
         )
         return False
     logger.info(
@@ -139,9 +150,13 @@ def _completed_context(earned: list[EarnedAwards], counts: AwardCounts | None) -
         ],
     }
     if counts is not None:
-        context |= {
-            "awarded_count": counts.awarded,
-            "already_awarded_count": counts.already_awarded,
-            "skipped_count": counts.skipped,
-        }
+        context |= _counts_context(counts)
     return context
+
+
+def _counts_context(counts: AwardCounts) -> dict[str, int]:
+    return {
+        "awarded_count": counts.awarded,
+        "already_awarded_count": counts.already_awarded,
+        "skipped_count": counts.skipped,
+    }

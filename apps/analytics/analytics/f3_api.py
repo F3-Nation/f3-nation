@@ -40,8 +40,17 @@ class AwardCounts:
 
 
 class F3ApiClient:
-    def __init__(self, base_url: str, api_key: str, *, sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        on_retry: Callable[[F3ApiError, int], None] = lambda _error, _wait_seconds: None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        """``on_retry`` gets the temporary error and the wait, before each wait."""
         self._base_url = base_url
+        self._on_retry = on_retry
         self._sleep = sleep
         self._session = requests.Session()
         self._session.headers.update({"Authorization": f"Bearer {api_key}", "Client": _CLIENT_IDENTIFIER})
@@ -74,6 +83,7 @@ class F3ApiClient:
             except F3ApiError as error:
                 if error.reason != "network_error" and error.status not in _TEMPORARY_STATUSES:
                     raise
+                self._on_retry(error, wait)
             self._sleep(wait)
         return self._send(method, path, body)
 

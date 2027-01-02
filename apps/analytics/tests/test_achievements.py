@@ -204,12 +204,14 @@ def test_posts_at_ao_count_only_the_filtered_ao(db, earned):
         {"include": [{"event_category": ["first_f"]}]},
         {"include": [{"event_category": ["first_f", "third_f"]}]},
         {"include": [{"event_type_id": [BOOTCAMP]}]},
+        {"include": [{"event_type_id": [BOOTCAMP, 3]}]},
         {"include": [{"first_f_ind": 1}]},
         {"include": [{"first_f_ind": True}]},
         {"include": [{"second_f_ind": 0}]},
         {"exclude": [{"event_category": ["second_f"]}]},
         {"exclude": [{"event_type_id": [COFFEETERIA]}]},
         {"exclude": [{"event_tag_id": [TAG_ID]}]},
+        {"exclude": [{"event_tag_id": [TAG_ID, 2]}]},
         {"exclude": [{"second_f_ind": 1}]},
         {"exclude": [{"ao_org_id": OTHER_AO_ID}]},
     ],
@@ -251,8 +253,9 @@ def test_every_key_in_a_clause_must_match(db, earned):
     add_event(db, 1, date(2026, 1, 5), PAX_ONLY, tag_ids=(TAG_ID,))
     add_event(db, 2, date(2026, 2, 5), PAX_ONLY)
 
-    filters = {"include": [{"event_category": ["first_f"], "event_tag_id": [TAG_ID]}]}
-    assert earned(filters=filters) == {(PAX, date(2026, 1, 1))}
+    clause = {"event_category": ["first_f"], "event_tag_id": [TAG_ID]}
+    assert earned(filters={"include": [clause]}) == {(PAX, date(2026, 1, 1))}
+    assert earned(filters={"exclude": [clause]}) == {(PAX, date(2026, 2, 1))}
 
 
 def test_an_event_matching_any_exclude_clause_is_dropped(db, earned):
@@ -305,6 +308,12 @@ def test_users_are_grouped_by_period_in_order(db, tmp_path):
         ({"autoFilters": {"include": [{"event_category": ["4th_f"]}]}}, "invalid_filters"),
         ({"autoFilters": {"include": [{"first_f_ind": 2}]}}, "invalid_filters"),
         ({"autoFilters": {"include": [{"ao_org_id": "50"}]}}, "invalid_filters"),
+        ({"autoThresholdType": "posts_at_ao"}, "missing_ao_filter"),
+        ({"autoThresholdType": "posts_at_ao", "autoFilters": None}, "missing_ao_filter"),
+        (
+            {"autoThresholdType": "posts_at_ao", "autoFilters": {"exclude": [{"ao_org_id": 50}]}},
+            "missing_ao_filter",
+        ),
     ],
 )
 def test_a_rule_that_is_incomplete_or_not_understood_is_refused(changes, reason):

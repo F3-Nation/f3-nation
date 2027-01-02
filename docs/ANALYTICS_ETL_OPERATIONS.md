@@ -254,7 +254,10 @@ from the environment, so awards worked out from nonprod data can't be saved in
 production. `F3_API_BASE_URL` is only for `local`, where it must be a localhost
 address.
 
-Start with a dry run, which logs how many users met each rule and saves nothing:
+Start with a dry run, which logs how many users met each rule and saves nothing. Even
+a dry run refuses a release that is
+[too old](specs/achievement-awards.md#how-the-award-job-counts), and nothing publishes
+nonprod on a schedule, so publish a nonprod Analytics release first if needed:
 
 ```bash
 ANALYTICS_ENVIRONMENT=nonprod \
@@ -264,12 +267,19 @@ ANALYTICS_ENVIRONMENT=nonprod \
 - `--achievement-id ID` runs one achievement.
 - `--from YYYY-MM-DD` reaches back to every period that ended on or after the date.
   Without `--dry-run` it also needs `--source`: use `backfill` for past periods, so
-  that whatever announces awards can leave them out.
+  that whatever announces awards can leave them out. The run also covers current periods
+  and lifetime, and saves those with the same source. Run the command without `--from`
+  first, so awards that are new today are already saved as `auto`.
 
 Running it again is safe: an award that already exists is left unchanged. It exits
-non-zero when the release is too old, the rules can't be read, or any achievement
-fails; the others are still awarded. Fix the cause in the logged `reason` and run it
-again.
+non-zero when it can't start, or when any achievement fails; the others are still
+awarded. Fix the cause and run it again:
+
+- A refused release, unreadable rules or a failed achievement logs a `reason`.
+- `analytics.achievements.achievement_not_listed` means the id given isn't an active,
+  nation-wide, automatic achievement.
+- `analytics.etl.cli_failed` logs only the error's type and where it was raised. Check
+  the settings, the credentials and access to the bucket.
 
 ## Publication, CAS, and rollback
 

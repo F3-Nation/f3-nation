@@ -20,7 +20,7 @@ _PERIOD_UNITS = MappingProxyType({"weekly": "week", "monthly": "month", "quarter
 _METRICS = MappingProxyType(
     {
         "posts": "COUNT(*)",
-        # Posts, narrowed to an AO by an ao_org_id filter; without one it counts every post.
+        # Posts, narrowed to an AO by the ao_org_id filter that parse_rule requires.
         "posts_at_ao": "COUNT(*)",
         "qs": "COUNT(*) FILTER (WHERE a.q_ind = 1)",
         # ao_org_id is null for an event held at the region itself, which is not an AO.
@@ -73,7 +73,11 @@ def parse_rule(achievement: dict[str, Any]) -> Rule:
     if not _is_int(threshold) or threshold < 1:
         raise RuleError("invalid_threshold")
     parameters: dict[str, Any] = {}
-    condition = _event_condition(achievement.get("autoFilters"), parameters)
+    filters: Any = achievement.get("autoFilters")
+    condition = _event_condition(filters, parameters)
+    if metric == "posts_at_ao" and not any("ao_org_id" in clause for clause in (filters or {}).get("include", [])):
+        # Without an AO this metric would count every post.
+        raise RuleError("missing_ao_filter")
     return Rule(cadence, metric, threshold, condition, parameters)
 
 

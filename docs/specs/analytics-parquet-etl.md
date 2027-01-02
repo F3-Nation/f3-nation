@@ -158,7 +158,7 @@ area; territory is the area's parent when it is a territory; sector uses `territ
 org-type constrained. Inactive events are excluded, and so are events with
 neither a saved `pax_count` nor an actual (not planned) attendance record.
 Attendance can be recorded without a count; `pax_count` is then the number of
-actual attendance records, and `fng_count` stays null. A saved count is never
+actual attendance records, and `fng_count` is still the saved value, usually null. A saved count is never
 replaced, even by a different number of records. No synthetic `refreshed_at` column is projected.
 
 ### `future_event_info` — active event instances on/after `as_of_date`, expanded by planned Q

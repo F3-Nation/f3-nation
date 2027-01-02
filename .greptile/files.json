@@ -204,6 +204,8 @@
       "scope": [
         "packages/api/src/router/achievement*",
         "packages/api/src/lib/achievement-period*",
+        "apps/analytics/analytics/achievements.py",
+        "apps/analytics/analytics/award_achievements.py",
         "apps/slackbot/features/achievements.py",
         "apps/slackbot/scripts/award_achievements.py"
       ]

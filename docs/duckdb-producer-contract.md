@@ -366,7 +366,7 @@ specification](specs/pax-vault-parquet-etl.md#pv_attendance--one-row-per-eligibl
 same types, then appends `event_type_ids` and `event_tag_ids` (both
 `INTEGER[]`). It can also hold events that have recorded attendance but no saved
 PAX count; their `pax_count` is the number of people recorded and their
-`fng_count` is null. Releases with the same schema version can differ in whether
+`fng_count` is the saved value, which is usually null. Releases with the same schema version can differ in whether
 they include those events, because the version covers columns and not which rows
 qualify. Consumers must:
 
