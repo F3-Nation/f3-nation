@@ -54,6 +54,7 @@ needed, or one was missed, change that list.
 - There is no time limit, and no reaction is never approval.
 - A message with a `Covers:` line asks for a whole epic or issue. Your ✅ also approves its other PRs
   that stay within that decision, and they get no message of their own.
+  Until then they carry the `impact review` label and wait too.
 - After a ❌, once the author has pushed or replied, the run posts a **new** #codeowners message
   for a new vote. Vote on the newest message; older ones no longer count.
 - The run answers on the PR with the decision, and after a ❌ with why and what clears it. It keeps

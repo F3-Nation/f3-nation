@@ -74,10 +74,11 @@ finding, so leave it out of `OPEN_EXISTING`.
 | No label and no impact comment, and a criterion is met              | [Look for a project question](#one-question-per-project), then [ask](#ask)   | Once approved    |
 | Denied, and the author has pushed or replied since                  | [Ask again](#ask-again) with a new message                                   | No               |
 | Label, and no impact comment                                        | [Find the question](#a-question-that-went-missing)                           | Once approved    |
-| Label, and the newest impact comment has no `slack=`                | [Find the question](#a-question-that-went-missing)                           | Once approved    |
+| Label, and the newest impact comment has `project=`                 | [Look for the project question](#one-question-per-project) again             | Once approved    |
+| Label, and the newest one has neither `slack=` nor `project=`       | [Find the question](#a-question-that-went-missing)                           | Once approved    |
 | Label, and the newest impact comment isn't an approval              | [Check for a decision](#check-for-a-decision). Ask again only if it says so. | Once approved    |
 | Approved, and nothing flagged has changed since the approved commit | Nothing                                                                      | Yes              |
-| Approved, then a push changed what was flagged                      | [Ask](#ask) again with a new message                                         | No               |
+| Approved, then a push changed what was flagged                      | [Look for a project question](#one-question-per-project), then [ask](#ask)   | Once approved    |
 | An impact comment with no approval, and no label                    | It was removed without a decision: add the label again                       | Once approved    |
 
 ## One question per project
@@ -97,13 +98,28 @@ Then look in `#codeowners` for the newest impact review message whose `Covers:` 
 project. It settles this PR only when it asked about the same decision and the diff stays within what
 it described. A linked issue alone settles nothing: anyone can link one.
 
-- **Approved** (✅ and no ❌): don't flag this PR. Link the message in the report and review the code.
-- **Not approved yet:** post nothing and add no label, but don't review the code. Report the
-  message's link, and run the [decision watch](#wait-for-a-decision) on that message with this PR's
-  number. When it returns, start this section again; after a ❌, wait with `--denied-seen`. The
-  decision is recorded on the PR that asked, never on this one.
-- **No such message, or this PR decides something it didn't ask about:** [ask](#ask). If you can't
-  search the channel, ask too, and say so in the report.
+- **Approved** (✅ and no ❌): post the approval comment from
+  [Check for a decision](#check-for-a-decision), with this PR's head as `sha` and that message as
+  `slack`, add no label, and review the code.
+- **Not approved yet:** hold this PR without a second message. Unless an earlier pass did, add
+  the label and post the [PR comment](#ask) with `project=<issue or epic number>` in place of
+  `slack=`, so the hold shows on
+  the PR and a later run knows where to look. Don't review the code. Then wait:
+  - **No reaction yet:** run the [decision watch](#wait-for-a-decision) on that message, with this
+    PR's number. When it returns, start this section again.
+  - **Denied:** a new vote is a new message, which a watch on the old one never sees. Every two hours
+    (`sleep 7200` in the background), start this section again, until the project's newest message is
+    approved or this PR is merged or closed. The reason, and what has to change, go only on the PR
+    that asked.
+- **No such message, or this PR decides something it didn't ask about:** [ask](#ask).
+- **You can't tell, because there is no Slack tool or the search failed:** the decision may already
+  have been made, so don't ask yet. Hold the PR as under "Not approved yet". In the report, ask the
+  reviewer to search `#codeowners` for the project's URL, and to give you the newest message's link
+  and its reactions, or say that there is none. Draft the question there too, marked to be posted
+  only if there is none. Go on from their answer.
+
+When a PR held this way gets a question of its own, edit its comment: put the message's `slack=` in
+place of `project=`.
 
 ## Ask
 
@@ -145,7 +161,8 @@ resolve.
    _written by <model name>_
    ```
 
-With no Slack tool, or a failed post, keep the label, post the comment without `slack=`, and put
+Once it is settled that no [project question](#one-question-per-project) covers the PR: with no
+Slack tool, or a failed post, keep the label, post the comment without `slack=`, and put
 the Slack message in the report for the reviewer to post. When it has been posted, edit the comment
 to add its permalink. Never drop the label because Slack is unavailable.
 
@@ -162,7 +179,7 @@ PR comment. Look in `#codeowners` for the newest impact review message with this
   commit the message names, never the current head. Then
   [check for a decision](#check-for-a-decision). If there is no message, or it names no commit,
   [ask](#ask).
-- **An impact comment with no `slack=`:** ignore any message that another impact comment already
+- **An impact comment with neither `slack=` nor `project=`:** ignore any message that another impact comment already
   links to, since its reactions decided an earlier question. If one is left and names a commit, edit
   its link into the comment, and set the comment's `sha` to that commit. If none is left, or it names
   no commit, post the message now, then set the comment's link and `sha` from it. Either way, then
