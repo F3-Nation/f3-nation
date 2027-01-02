@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.0](https://github.com/F3-Nation/f3-nation/compare/pkg-mail@0.1.8...pkg-mail@0.2.0) (2027-01-02)
+
+
+### Features
+
+* **api,mail,validators:** email people a confirmation of their feedback ([#2652](https://github.com/F3-Nation/f3-nation/issues/2652)) ([544fb8c](https://github.com/F3-Nation/f3-nation/commit/544fb8c1038561229801a6cf114547f3f57995f1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/env bumped to 0.5.0
+
 ## [0.1.8](https://github.com/F3-Nation/f3-nation/compare/pkg-mail@0.1.7...pkg-mail@0.1.8) (2026-12-12)
 
 

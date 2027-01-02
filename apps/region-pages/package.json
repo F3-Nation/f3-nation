@@ -1,7 +1,7 @@
 {
   "name": "f3-region-pages",
   "type": "module",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "private": true,
   "scripts": {
     "dev": "next dev -H 127.0.0.1 --port ${F3_REGION_PAGES_PORT:-3006}",

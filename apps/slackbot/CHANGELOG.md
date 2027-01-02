@@ -2,6 +2,32 @@
 
 <!-- version list -->
 
+## [2.20.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.19.0...slackbot@2.20.0) (2027-01-02)
+
+
+### Features
+
+* **api,db,slackbot:** save missing-backblast dismissals through the API ([#2618](https://github.com/F3-Nation/f3-nation/issues/2618)) ([ca3bbc3](https://github.com/F3-Nation/f3-nation/commit/ca3bbc336260a038f958a0d72d75723e01c93655))
+* **api,slackbot:** create F3 users through the API ([#2613](https://github.com/F3-Nation/f3-nation/issues/2613)) ([36c3dfb](https://github.com/F3-Nation/f3-nation/commit/36c3dfbcb930c56cf18c6c6a1c63e673d1140358))
+* **api,slackbot:** save region details and admins through the API in one step ([#2611](https://github.com/F3-Nation/f3-nation/issues/2611)) ([66eda9d](https://github.com/F3-Nation/f3-nation/commit/66eda9d41acb34bc167caf985ff74007584f4ca6))
+* **api:** let a job read automatic achievement rules and save awards in bulk ([#2579](https://github.com/F3-Nation/f3-nation/issues/2579)) ([122f810](https://github.com/F3-Nation/f3-nation/commit/122f810d80d245850e6e8177d3278d7a0b34e0b7))
+* **db,api,shared,slackbot:** tables for account merge requests, and a block on retired emails ([#2465](https://github.com/F3-Nation/f3-nation/issues/2465)) ([db28a27](https://github.com/F3-Nation/f3-nation/commit/db28a274dbb78d25ecd4630b9172685919e66a9b))
+* **slackbot,api:** base the Gloom Misery Index on the actual temperature ([#2539](https://github.com/F3-Nation/f3-nation/issues/2539)) ([1b644d9](https://github.com/F3-Nation/f3-nation/commit/1b644d939d4d487b78a3493696619bf2c46ac108))
+* **slackbot,db:** skip terminal Slack renewals until reinstall ([#2678](https://github.com/F3-Nation/f3-nation/issues/2678)) ([64c1b56](https://github.com/F3-Nation/f3-nation/commit/64c1b5622a5e87abea5842590b41ee7911161ba0))
+* **slackbot,db:** track cross-posted backblasts and Q lineups in bot tables ([#2610](https://github.com/F3-Nation/f3-nation/issues/2610)) ([2910db8](https://github.com/F3-Nation/f3-nation/commit/2910db8b95cc2258d594cefe1db40be05b747d98))
+* **slackbot:** open the Missing Backblasts list to every PAX ([#2617](https://github.com/F3-Nation/f3-nation/issues/2617)) ([65b2de4](https://github.com/F3-Nation/f3-nation/commit/65b2de4de3e472eac80ce383eb92dcb6f249ab12))
+
+
+### Bug Fixes
+
+* **slackbot:** keep a slash in a region name from breaking calendar generation ([#2544](https://github.com/F3-Nation/f3-nation/issues/2544)) ([2327a98](https://github.com/F3-Nation/f3-nation/commit/2327a980ffced901ad5c88c46889375d4be91933))
+* **slackbot:** keep F3 names from notifying anyone in preblasts and Q lineups ([#2538](https://github.com/F3-Nation/f3-nation/issues/2538)) ([18ec440](https://github.com/F3-Nation/f3-nation/commit/18ec4408944c6f90ecb3a57444d7079f712ca8ee))
+* **slackbot:** keep mentions typed by a visiting Q from notifying another region ([#2531](https://github.com/F3-Nation/f3-nation/issues/2531)) ([055247d](https://github.com/F3-Nation/f3-nation/commit/055247df536503f0876638731848f00d02f6fecc))
+* **slackbot:** open the Tag achievements form when an achievement has no description ([#2592](https://github.com/F3-Nation/f3-nation/issues/2592)) ([ab55d33](https://github.com/F3-Nation/f3-nation/commit/ab55d3335e3f1a48ee82546222f4c4b9b7e36768))
+* **slackbot:** reject blank choices when saving a custom backblast dropdown ([#2560](https://github.com/F3-Nation/f3-nation/issues/2560)) ([34484b5](https://github.com/F3-Nation/f3-nation/commit/34484b5f6c5095b8ec4f29c64d17e129abff3f8b))
+* **slackbot:** shorten long button labels so /preblast and /backblast open ([#2586](https://github.com/F3-Nation/f3-nation/issues/2586)) ([3722208](https://github.com/F3-Nation/f3-nation/commit/3722208f5f9de02523289764e33adde588c00ff0)), refs [#2584](https://github.com/F3-Nation/f3-nation/issues/2584)
+* **slackbot:** shorten long names in dropdowns and searches so windows open ([#2591](https://github.com/F3-Nation/f3-nation/issues/2591)) ([2e3d079](https://github.com/F3-Nation/f3-nation/commit/2e3d079d1c21e42b9cccf9289267869365de20ff))
+
 ## [2.19.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.18.0...slackbot@2.19.0) (2026-12-29)
 
 

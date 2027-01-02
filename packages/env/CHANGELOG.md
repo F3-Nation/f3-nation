@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/F3-Nation/f3-nation/compare/pkg-env@0.4.0...pkg-env@0.5.0) (2027-01-02)
+
+
+### Features
+
+* **api:** add a feedback endpoint that creates a GitHub issue ([#2607](https://github.com/F3-Nation/f3-nation/issues/2607)) ([82e2391](https://github.com/F3-Nation/f3-nation/commit/82e2391fa03423e001a51e3473cf9755be81f9ed))
+
 ## [0.4.0](https://github.com/F3-Nation/f3-nation/compare/pkg-env@0.3.0...pkg-env@0.4.0) (2026-12-12)
 
 

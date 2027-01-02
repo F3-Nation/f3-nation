@@ -1,5 +1,24 @@
 # Changelog
 
+## [7.14.4](https://github.com/F3-Nation/f3-nation/compare/map@7.14.3...map@7.14.4) (2027-01-02)
+
+
+### Bug Fixes
+
+* **map:** keep schedule-changes notice inside side panel ([#2524](https://github.com/F3-Nation/f3-nation/issues/2524)) ([bbd27fc](https://github.com/F3-Nation/f3-nation/commit/bbd27fc51255d9e27d04ebe434cfded206f9b208))
+* **map:** let a workout move to a different ao despite a short stored address ([#2558](https://github.com/F3-Nation/f3-nation/issues/2558)) ([80b82fc](https://github.com/F3-Nation/f3-nation/commit/80b82fcb020386e22a5913066f4f81a6696a2f5f))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.6.0
+    * @acme/auth bumped to 0.3.9
+    * @acme/shared bumped to 0.12.0
+    * @acme/ui bumped to 0.3.8
+    * @acme/validators bumped to 0.9.0
+
 ## [7.14.3](https://github.com/F3-Nation/f3-nation/compare/map@7.14.2...map@7.14.3) (2026-12-29)
 
 

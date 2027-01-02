@@ -1,5 +1,35 @@
 # Changelog
 
+## [7.6.0](https://github.com/F3-Nation/f3-nation/compare/api@7.5.0...api@7.6.0) (2027-01-02)
+
+
+### Features
+
+* **admin,api:** remove the OAuth Clients screen and its API routes ([#2600](https://github.com/F3-Nation/f3-nation/issues/2600)) ([e5b15c0](https://github.com/F3-Nation/f3-nation/commit/e5b15c0670bd1c05d342ae09b5bafa19a464f1bd))
+* **api,db,slackbot:** save missing-backblast dismissals through the API ([#2618](https://github.com/F3-Nation/f3-nation/issues/2618)) ([ca3bbc3](https://github.com/F3-Nation/f3-nation/commit/ca3bbc336260a038f958a0d72d75723e01c93655))
+* **api,db:** merge accounts through the API ([#2477](https://github.com/F3-Nation/f3-nation/issues/2477)) ([7e58b36](https://github.com/F3-Nation/f3-nation/commit/7e58b360076e68396bcc02114e79a86a23475651))
+* **api,mail,validators:** email people a confirmation of their feedback ([#2652](https://github.com/F3-Nation/f3-nation/issues/2652)) ([544fb8c](https://github.com/F3-Nation/f3-nation/commit/544fb8c1038561229801a6cf114547f3f57995f1))
+* **api,slackbot:** create F3 users through the API ([#2613](https://github.com/F3-Nation/f3-nation/issues/2613)) ([36c3dfb](https://github.com/F3-Nation/f3-nation/commit/36c3dfbcb930c56cf18c6c6a1c63e673d1140358))
+* **api,slackbot:** save region details and admins through the API in one step ([#2611](https://github.com/F3-Nation/f3-nation/issues/2611)) ([66eda9d](https://github.com/F3-Nation/f3-nation/commit/66eda9d41acb34bc167caf985ff74007584f4ca6))
+* **api:** add a feedback endpoint that creates a GitHub issue ([#2607](https://github.com/F3-Nation/f3-nation/issues/2607)) ([82e2391](https://github.com/F3-Nation/f3-nation/commit/82e2391fa03423e001a51e3473cf9755be81f9ed))
+* **api:** create the feedback endpoint's GitHub key secrets ([#2653](https://github.com/F3-Nation/f3-nation/issues/2653)) ([0b71615](https://github.com/F3-Nation/f3-nation/commit/0b71615245dfbc23191d937ecb6a01e06ae4e50b))
+* **api:** let a job read automatic achievement rules and save awards in bulk ([#2579](https://github.com/F3-Nation/f3-nation/issues/2579)) ([122f810](https://github.com/F3-Nation/f3-nation/commit/122f810d80d245850e6e8177d3278d7a0b34e0b7))
+* **slackbot,api:** base the Gloom Misery Index on the actual temperature ([#2539](https://github.com/F3-Nation/f3-nation/issues/2539)) ([1b644d9](https://github.com/F3-Nation/f3-nation/commit/1b644d939d4d487b78a3493696619bf2c46ac108))
+
+
+### Bug Fixes
+
+* **map:** let a workout move to a different ao despite a short stored address ([#2558](https://github.com/F3-Nation/f3-nation/issues/2558)) ([80b82fc](https://github.com/F3-Nation/f3-nation/commit/80b82fcb020386e22a5913066f4f81a6696a2f5f))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.6.0
+    * @acme/db bumped to 0.19.0
+    * @acme/shared bumped to 0.12.0
+
 ## [7.5.0](https://github.com/F3-Nation/f3-nation/compare/api@7.4.0...api@7.5.0) (2026-12-29)
 
 

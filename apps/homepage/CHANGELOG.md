@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.15.2](https://github.com/F3-Nation/f3-nation/compare/homepage@1.15.1...homepage@1.15.2) (2027-01-02)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.12.0
+    * @acme/ui bumped to 0.3.8
+
 ## [1.15.1](https://github.com/F3-Nation/f3-nation/compare/homepage@1.15.0...homepage@1.15.1) (2026-12-29)
 
 

@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.9.0](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.8.0...pkg-validators@0.9.0) (2027-01-02)
+
+
+### Features
+
+* **api,mail,validators:** email people a confirmation of their feedback ([#2652](https://github.com/F3-Nation/f3-nation/issues/2652)) ([544fb8c](https://github.com/F3-Nation/f3-nation/commit/544fb8c1038561229801a6cf114547f3f57995f1))
+* **api:** add a feedback endpoint that creates a GitHub issue ([#2607](https://github.com/F3-Nation/f3-nation/issues/2607)) ([82e2391](https://github.com/F3-Nation/f3-nation/commit/82e2391fa03423e001a51e3473cf9755be81f9ed))
+
+
+### Bug Fixes
+
+* **map:** let a workout move to a different ao despite a short stored address ([#2558](https://github.com/F3-Nation/f3-nation/issues/2558)) ([80b82fc](https://github.com/F3-Nation/f3-nation/commit/80b82fcb020386e22a5913066f4f81a6696a2f5f))
+* **validators:** show Required for an empty event category ([#2570](https://github.com/F3-Nation/f3-nation/issues/2570)) ([d66ab1b](https://github.com/F3-Nation/f3-nation/commit/d66ab1b3de3cfb772eac5aebe91ca54ce77f05af))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/db bumped to 0.19.0
+    * @acme/shared bumped to 0.12.0
+
 ## [0.8.0](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.7.4...pkg-validators@0.8.0) (2026-12-29)
 
 
