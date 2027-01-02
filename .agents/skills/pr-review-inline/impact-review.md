@@ -89,14 +89,17 @@ Before asking, find the project: the issues the PR closes or is part of, and the
 only the issue numbers, so the description doesn't color the review:
 
 ```bash
-gh pr view <n> --repo {owner}/{name} --json body \
-  --jq '.body | [scan("(?i)(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of) #([0-9]+)")[]] | unique[]'
+gh pr view <n> --repo {owner}/{name} --json body,closingIssuesReferences --jq '
+  [.closingIssuesReferences[].number | tostring]
+  + [.body | split("\n")[] | select(test("\\b(close[sd]?|fix(e[sd])?|resolve[sd]?|part of)\\b"; "i"))
+     | scan("(?:#|/issues/)([0-9]+)")[]] | unique[]'
 gh api repos/{owner}/{name}/issues/<issue>/parent --jq .number   # 404: no parent
 ```
 
-Then look in `#codeowners` for the newest impact review message whose `Covers:` line names that
-project. It settles this PR only when it asked about the same decision and the diff stays within what
-it described. A linked issue alone settles nothing: anyone can link one.
+Then look in `#codeowners` for the impact review messages whose `Covers:` line names that project,
+and take the newest one that asked about the decision this PR makes: a project can have a question
+for each of several decisions. It settles this PR only when the diff stays within what it described.
+A linked issue alone settles nothing: anyone can link one.
 
 - **Approved** (✅ and no ❌): post the approval comment from
   [Check for a decision](#check-for-a-decision), with this PR's head as `sha` and that message as
@@ -108,9 +111,9 @@ it described. A linked issue alone settles nothing: anyone can link one.
   - **No reaction yet:** run the [decision watch](#wait-for-a-decision) on that message, with this
     PR's number. When it returns, start this section again.
   - **Denied:** a new vote is a new message, which a watch on the old one never sees. Every two hours
-    (`sleep 7200` in the background), start this section again, until the project's newest message is
-    approved or this PR is merged or closed. The reason, and what has to change, go only on the PR
-    that asked.
+    (`sleep 7200` in the background), start this section again, until the newest message about this
+    decision is approved or this PR is merged or closed. The reason, and what has to change, go only
+    on the PR that asked.
 - **No such message, or this PR decides something it didn't ask about:** [ask](#ask).
 - **You can't tell, because there is no Slack tool or the search failed:** the decision may already
   have been made, so don't ask yet. Hold the PR as under "Not approved yet". In the report, ask the

@@ -37,11 +37,10 @@ The bots run on free open-source quotas, so they don't review every push. CodeRa
 
 ## Impact review
 
-`pr-review-inline` holds a PR that changes the architecture or a core behavior until a person
-decides it should. `review-pr` runs that skill, so either one triggers it. It asks only about
-decisions that are hard to undo, such as deleting data, adding a service or giving people new
-access; when it can't tell whether a PR makes one, it asks. The list is in
-[`impact-review.md`](../.agents/skills/pr-review-inline/impact-review.md); when a flag wasn't
+`pr-review-inline` holds a PR that makes a hard-to-undo decision until a person agrees to it.
+`review-pr` runs that skill, so either one triggers it. Such decisions include deleting data, adding
+a service or giving people new access; when it can't tell whether a PR makes one, it asks. The list
+is in [`impact-review.md`](../.agents/skills/pr-review-inline/impact-review.md); when a flag wasn't
 needed, or one was missed, change that list.
 
 - It fires once the AI bots have finished and their threads are resolved, so `pr-review-inline`
