@@ -19,8 +19,7 @@ feature branch → PR → main
               Release Please creates a tag
               (e.g. me@1.2.0, admin@1.1.0)
                          ↓
-              deploy-me.yml / deploy-admin.yml
-              / deploy-auth.yml / deploy-slackbot.yml fires on that tag
+        the deploy workflow matching that tag starts
                          ↓
          a reviewer approves the Staging deployment
                          ↓
@@ -90,7 +89,7 @@ The tag triggers the corresponding deploy workflow:
 | ------------- | ---------------------------------------- | -------------------------------------------- |
 | `me@*`        | `.github/workflows/deploy-me.yml`        | `me-staging` → `me.f3nation.com`             |
 | `admin@*`     | `.github/workflows/deploy-admin.yml`     | `admin-staging` → `admin.f3nation.com`       |
-| `auth@*`      | `.github/workflows/deploy-auth.yml`      | `auth-staging` → `auth3.f3nation.com`        |
+| `identity@*`  | `.github/workflows/deploy-identity.yml`  | `auth-staging` → `auth3.f3nation.com`        |
 | `slackbot@*`  | `.github/workflows/deploy-slackbot.yml`  | `slackbot-staging` → `slackbot-production`   |
 | `analytics@*` | `.github/workflows/deploy-analytics.yml` | `analytics-nonprod` → `analytics-production` |
 
@@ -128,7 +127,7 @@ A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
 commit with the workflow file from the branch chosen under **Use workflow
 from**. The build fails when that workflow names a Dockerfile the tag's commit
 doesn't have, so choose the tag itself there; each `*-production` environment
-accepts its app's release tags. The exception is `auth@` tags up to `auth@2.10.3`: their workflow file deploys the frozen auth2 service `f3-auth`, so never re-deploy or re-run them (see `apps/auth/README.md`). A tag's own workflow runs its own
+accepts its app's release tags. The exception is `auth@` tags up to `auth@2.10.3`: their workflow file targets the frozen auth2 service `f3-auth`, and the `auth-staging` and `auth-production` environments refuse them, so never re-deploy or re-run them (see `apps/identity/README.md`). A tag's own workflow runs its own
 deploy jobs, so a tag cut before an app's deploy had `plan-prod` deploys
 production with no published change list to read or check.
 

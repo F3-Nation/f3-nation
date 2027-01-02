@@ -238,7 +238,8 @@ projects are:
 | `f3-api-app`          | API                       |
 | `f3-map-app`          | Map                       |
 | `f3-admin-portal`     | Admin                     |
-| `f3-authentication`   | Auth                      |
+| `f3-authentication`   | Auth2                     |
+| `f3nation-identity`   | Auth                      |
 | `f3-me-app`           | Me                        |
 | `f3-region-pages-app` | Region pages              |
 | `f3data`              | Analytics jobs            |

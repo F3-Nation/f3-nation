@@ -313,7 +313,7 @@ assert_not_contains "bash env tripwire gcloud is not called" "$(cat "${work}/stu
 # first run creates every counter in every listed project
 run_script
 assert_eq "create path exits 0" "0" "$status"
-assert_eq "creates 18 metrics" "18" "$(count_log "logging metrics create")"
+assert_eq "creates 21 metrics" "21" "$(count_log "logging metrics create")"
 assert_eq "does not update metrics on first run" "0" "$(count_log "logging metrics update")"
 assert_contains "creates from the module's definitions" "$(cat "${work}/stub.log")" "--config-from-file=${metrics_dir}/app-error-count.json"
 for managed in f3-api-app f3-me-app; do
@@ -325,7 +325,7 @@ assert_eq "makes no unexpected gcloud call" "0" "$(count_log "unexpected gcloud"
 STUB_METRIC_EXISTS=1
 run_script
 assert_eq "re-run exits 0" "0" "$status"
-assert_eq "re-run updates metrics" "18" "$(count_log "logging metrics update")"
+assert_eq "re-run updates metrics" "21" "$(count_log "logging metrics update")"
 assert_eq "re-run does not create metrics" "0" "$(count_log "logging metrics create")"
 
 # dry-run reads and changes nothing, on both the create and the update path

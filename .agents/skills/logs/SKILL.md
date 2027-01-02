@@ -6,17 +6,12 @@ argument-hint: "[app] [prod|staging] [errors|warnings] [count] [timerange]"
 
 # Cloud Run Logs
 
-Query Cloud Run logs for any app in this monorepo. Defaults to **auth** on **staging** if no app is specified.
+Query Cloud Run logs for any app in this monorepo. Defaults to **auth** on **staging** if no app is specified. `auth` and `identity` name the same service.
 
 ## Registered Apps
 
-See `apps.conf` for the full registry. Currently:
-
-| App    | Staging Project             | Prod Project        | Region        |
-| ------ | --------------------------- | ------------------- | ------------- |
-| `auth` | `f3-authentication-staging` | `f3-authentication` | `us-central1` |
-| `api`  | `f3-api-app-staging`        | `f3-api-app`        | `us-central1` |
-| `map`  | `pin-mastery`               | `pin-mastery`       | `us-central1` |
+See [`apps.conf`](apps.conf) for each app's staging and production project,
+Cloud Run service and region.
 
 ## Instructions
 
@@ -78,5 +73,4 @@ If there are errors, offer to dig deeper into specific log entries by their `ins
 ## Adding a New App
 
 1. Add two lines to `apps.conf` (staging + prod) with the format: `APP:ENV:GCP_PROJECT:SERVICE_NAME:REGION`
-2. Update the [Registered Apps](#registered-apps) table
-3. Test with `/logs <app>` and `/logs <app> prod` to verify both environments work
+2. Test with `/logs <app>` and `/logs <app> prod` to verify both environments work

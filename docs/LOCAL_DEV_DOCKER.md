@@ -285,7 +285,7 @@ pnpm dev
 | Homepage     | <http://localhost:3005>                                                                             |
 | Region pages | <http://localhost:3006>                                                                             |
 | Slackbot     | <http://localhost:3007> (health check; only with `pnpm dev --include-py` or `--filter f3-slackbot`) |
-| Auth         | <http://localhost:3008> (`apps/auth`, the new provider; no app uses it yet)                         |
+| Auth         | <http://localhost:3008> (`apps/identity`, the new provider; no app uses it yet)                     |
 
 Auth2 runs in Docker, built from its frozen release on the first `pnpm docker:up` (a few minutes).
 Signing in needs only Postgres and Mailpit. Creating a new account there also calls the API, which
@@ -375,7 +375,7 @@ A plain `cp` keeps the default ports, so in a slotted checkout the file would po
 | Directory            | Purpose                                                                                            |
 | -------------------- | -------------------------------------------------------------------------------------------------- |
 | `apps/api/.env`      | API app (Hono on port 3001)                                                                        |
-| `apps/auth/.env`     | Auth provider (Next.js on port 3008)                                                               |
+| `apps/identity/.env` | Auth provider (Next.js on port 3008)                                                               |
 | `apps/map/.env`      | Map app (Next.js on port 3000)                                                                     |
 | `apps/admin/.env`    | Admin app (Next.js on port 3002)                                                                   |
 | `apps/me/.env`       | Me app (Next.js on port 3003)                                                                      |

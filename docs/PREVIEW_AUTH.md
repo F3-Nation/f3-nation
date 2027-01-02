@@ -6,21 +6,21 @@
 
 Each `preview`-labeled PR now deploys three Cloud Run services:
 
-| Service       | App         | Notes                                                               |
-| ------------- | ----------- | ------------------------------------------------------------------- |
-| `pr-<n>-map`  | `apps/map`  | Own NextAuth (`packages/auth`) on its own host                      |
-| `pr-<n>-api`  | `apps/api`  | oRPC API + seeded Postgres sidecar + Mailpit sidecar                |
-| `pr-<n>-auth` | `apps/auth` | SSO / OIDC server + its **own copy** of the seeded Postgres sidecar |
+| Service       | App        | Notes                                                               |
+| ------------- | ---------- | ------------------------------------------------------------------- |
+| `pr-<n>-map`  | `apps/map` | Own NextAuth (`packages/auth`) on its own host                      |
+| `pr-<n>-api`  | `apps/api` | oRPC API + seeded Postgres sidecar + Mailpit sidecar                |
+| `pr-<n>-auth` | auth2      | SSO / OIDC server + its **own copy** of the seeded Postgres sidecar |
 
 `pr-<n>-auth` runs the frozen auth2 release (`auth@2.10.3`, set as
-`AUTH2_PREVIEW_TAG` in `preview-env.yml`), not the PR's `apps/auth`. `main`'s
-`apps/auth` is the OpenID Connect provider (`docs/specs/sso.md`), but the api
+`AUTH2_PREVIEW_TAG` in `preview-env.yml`), not the PR's `apps/identity`. `main`'s
+`apps/identity` is the OpenID Connect provider (`docs/specs/sso.md`), but the api
 still accepts only auth2's tokens and the map's RBAC E2E
 (`apps/map/tests/e2e/rbac.spec.ts`) signs in through auth2's `/api/oauth/*`
 routes with the seeded fixture codes, so everything below describes auth2.
 The workflow builds the auth2 image from that tag the first time it's missing
 from Artifact Registry and reuses it after. Previews go back to the PR's
-`apps/auth` in the change that moves the api and apps to the provider.
+`apps/identity` in the change that moves the api and apps to the provider.
 
 ## The cookie question, answered
 
@@ -73,7 +73,7 @@ for every session hop:
    `apps/admin/src/lib/auth/server.ts:31-44`).
 
 5. **The auth server's own session cookie is host-only by design** — no
-   `domain` attribute at all (`apps/auth/src/lib/auth-options.ts:21-32`). In
+   `domain` attribute at all (auth2's `src/lib/auth-options.ts:21-32`). In
    the preview image `NODE_ENV=production`, so the cookie is named
    `__session` (`Secure`, `SameSite=Lax`).
 
@@ -150,7 +150,7 @@ page UI directly.
 
 ### Recipe 3 — Auth-server JWT for api bearer auth (full SSO loop)
 
-This exercises the real `apps/auth` OIDC machinery end to end and yields an
+This exercises auth2's real OIDC machinery end to end and yields an
 RS256 access token the api accepts as `Authorization: Bearer`.
 
 Preview-only fixtures make it drivable without SMTP (previews have a

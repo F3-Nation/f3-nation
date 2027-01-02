@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Push secrets and env vars to GCP Cloud Run for the f3-auth3 service, the
+# Push secrets and env vars to GCP Cloud Run for the identity service, the
 # OpenID Connect provider.
 #
 # Usage:
-#   bash apps/auth/scripts/cloud-run-env.sh --env staging   # reads .env.cloud-run.staging → project f3-authentication-staging
-#   bash apps/auth/scripts/cloud-run-env.sh --env prod      # reads .env.cloud-run.prod    → project f3-authentication
+#   bash apps/identity/scripts/cloud-run-env.sh --env staging   # reads .env.cloud-run.staging → project f3nation-identity-staging
+#   bash apps/identity/scripts/cloud-run-env.sh --env prod      # reads .env.cloud-run.prod    → project f3nation-identity
 #
 # Each environment is a separate GCP project. Secret names are identical in both
 # projects — isolation comes from the project boundary.
@@ -16,14 +16,15 @@ set -euo pipefail
 #   2. Updates the Cloud Run service to reference its secrets as env vars and
 #      removes the variables the provider no longer reads
 #
-# Because of (2), run it only once the provider's release is live in the
-# environment; the README's Deployment section has the order.
+# Run it before an environment's first release: the provider won't start
+# without these values. The README's Deployment section has the order.
 #
 # Requires:
 #   - gcloud CLI authenticated (`gcloud auth login`)
 #   - .env.cloud-run.prod / .env.cloud-run.staging populated from
 #     .env.cloud-run.example
-#   - the f3-auth3 service already deployed once (the final update needs it)
+#   - the identity service already created (the final update needs it; a placeholder
+#     image is enough)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/gcloud-env-vars.sh
@@ -33,11 +34,11 @@ source "$SCRIPT_DIR/lib/gcloud-env-vars.sh"
 # Environment → GCP project mapping
 # ---------------------------------------------------------------------------
 declare -A PROJECT_MAP=(
-  [staging]="f3-authentication-staging"
-  [prod]="f3-authentication"
+  [staging]="f3nation-identity-staging"
+  [prod]="f3nation-identity"
 )
 
-SERVICE_NAME="f3-auth3"
+SERVICE_NAME="identity"
 REGION="us-central1"
 
 # Secrets this service OWNS: pushed here. Only the provider reads
@@ -49,9 +50,8 @@ declare -A SECRET_MAP=(
   [BETTER_AUTH_SECRET]="better-auth-secret"
 )
 
-# Secrets this service only REFERENCES. The f3-auth service in the same
-# project reads the same secret ids, so this script never pushes a value for
-# them: pushing would rotate a secret another service depends on.
+# Secrets this service only REFERENCES. They are created by hand in the
+# project, and this script never pushes a value for them.
 declare -A REFERENCED_SECRET_MAP=(
   [DATABASE_HOST]="database-host"
   [DATABASE_USER]="database-user"
@@ -286,12 +286,13 @@ done
 # (see lib/gcloud-env-vars.sh).
 ENV_VARS_ARG="$(join_env_vars "|" "${UPDATE_ARGS[@]}")"
 
-# Get the Cloud Run service account to grant secret access. A service with no
-# account of its own runs as the Compute Engine default account. The service
-# must already exist: the final `gcloud run services update` needs it, so the
-# script stops before granting anything when it doesn't.
+# The runtime account that gets secret access. deploy-identity.yml deploys every
+# revision as this account, so granting any other one would leave the next
+# release unable to read its secrets. The service must already exist and run as
+# this account: the script stops before changing anything when it doesn't.
+EXPECTED_SA="cloudrun-identity@${PROJECT}.iam.gserviceaccount.com"
 echo ""
-echo "Preparing Cloud Run service account email for granting secret permissions."
+echo "Checking that $SERVICE_NAME runs as $EXPECTED_SA."
 
 SA_LOOKUP_ERR="$(mktemp)"
 if SA_EMAIL="$(gcloud run services describe "$SERVICE_NAME" \
@@ -301,14 +302,9 @@ if SA_EMAIL="$(gcloud run services describe "$SERVICE_NAME" \
   :
 elif grep -qi 'not found' "$SA_LOOKUP_ERR"; then
   rm -f "$SA_LOOKUP_ERR"
-  echo "ERROR: Cloud Run service $SERVICE_NAME does not exist in $PROJECT. Deploy it once first; nothing was changed." >&2
+  echo "ERROR: Cloud Run service $SERVICE_NAME does not exist in $PROJECT. Create it on a placeholder image, running as $EXPECTED_SA, first (apps/identity/README.md, Deployment); nothing was changed." >&2
   exit 1
 else
-  # Some other failure (permissions, API outage, ...). Don't silently treat
-  # this the same as "doesn't exist yet": that would grant the broad
-  # Compute Engine default SA access to every referenced secret below
-  # (database credentials, AUTH_JWT_PRIVATE_KEY) even though the service
-  # and its real, narrower SA may already exist.
   cat "$SA_LOOKUP_ERR" >&2
   rm -f "$SA_LOOKUP_ERR"
   echo "ERROR: Failed to look up Cloud Run service $SERVICE_NAME (not a 'does not exist' error -- see above)." >&2
@@ -316,10 +312,10 @@ else
 fi
 rm -f "$SA_LOOKUP_ERR"
 
-if [[ -z "$SA_EMAIL" ]]; then
-  echo "Service $SERVICE_NAME has no service account of its own. Using the default Compute Engine service account."
-  PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
-  SA_EMAIL="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+if [[ "$SA_EMAIL" != "$EXPECTED_SA" ]]; then
+  echo "ERROR: $SERVICE_NAME in $PROJECT runs as ${SA_EMAIL:-the default Compute Engine account}, not $EXPECTED_SA. Nothing was changed. Fix it, then run this script again:" >&2
+  echo "  gcloud run services update $SERVICE_NAME --project $PROJECT --region $REGION --service-account=$EXPECTED_SA" >&2
+  exit 1
 fi
 
 # Run secret pushes in parallel
@@ -350,9 +346,8 @@ for var in "${!SECRET_MAP[@]}"; do
 done
 for var in "${!REFERENCED_SECRET_MAP[@]}"; do
   secret_id="${REFERENCED_SECRET_MAP[$var]}"
-  echo " [$var] Mapping to secret $secret_id (referenced, owned by f3-auth)"
-  # This service's runtime account may differ from f3-auth's, so grant it
-  # access without pushing a version.
+  echo " [$var] Mapping to secret $secret_id (referenced, set by hand)"
+  # Grant the runtime account access without pushing a version.
   gcloud secrets add-iam-policy-binding "$secret_id" \
     --project "$PROJECT" \
     --member "serviceAccount:${SA_EMAIL}" \

@@ -29,7 +29,7 @@
       "id": "tokens",
       "rule": "CC-TOKENS and KP-TOKENS: issuer, audience and JWKS URLs match every verifier; refresh grants keep the originally granted scopes; codes and sessions are consumed atomically and revoked on logout; a proxy forwards a server-side API key only on routes that require a signed-in caller. A fix for a forged or inflated credential also handles the credentials already issued (rotation, a version marker or forced revalidation).",
       "scope": [
-        "apps/auth/**",
+        "apps/identity/**",
         "packages/auth/**",
         "packages/sso/**",
         "packages/sso-next/**",

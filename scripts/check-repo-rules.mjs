@@ -229,7 +229,7 @@ for (const f of files) {
     fail(
       f,
       "Next.js apps use proxy.ts, not middleware.ts",
-      "apps/auth/AGENTS.md",
+      "apps/identity/AGENTS.md",
     );
   }
 }
@@ -523,10 +523,11 @@ checkGrep(
   "apps/region-pages/AGENTS.md",
 );
 checkGrep(
-  (f) => /^(apps\/auth|packages\/(auth|sso[^/]*))\/src\//.test(f) && !isTest(f),
+  (f) =>
+    /^(apps\/identity|packages\/(auth|sso[^/]*))\/src\//.test(f) && !isTest(f),
   /Math\.random/,
   "never Math.random for codes or secrets; use crypto.randomInt",
-  "apps/auth/AGENTS.md",
+  "apps/identity/AGENTS.md",
 );
 checkGrep(
   (f) => f.startsWith("packages/api/src/") && !isTest(f),

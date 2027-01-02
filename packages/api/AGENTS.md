@@ -13,7 +13,7 @@ default `hono` target; a `live` run skips the reset (see
 server shares).
 
 Session resolution (`src/shared.ts`) follows
-[`apps/auth/AGENTS.md` § Security rules](../../apps/auth/AGENTS.md#security-rules).
+[`apps/identity/AGENTS.md` § Security rules](../../apps/identity/AGENTS.md#security-rules).
 
 ## Error Handling
 

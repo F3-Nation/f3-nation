@@ -46,14 +46,14 @@ Admin and Me sign in through auth2, the frozen release that the run's Docker sta
 `<auth2 port>` (`F3_AUTH_PORT`); nothing needs starting for it. `signIn` in
 `scripts/sandbox-checks.mjs` is the flow: CSRF from auth2, `POST /api/verify-email?action=send`,
 the code from Mailpit, `POST /api/auth/callback/email-mfa`, then the app's
-`/api/auth/login?returnTo=/`. `apps/auth` (`auth`, on `F3_PROVIDER_PORT`) is the new provider;
-for a check of the provider itself, follow the headless recipe in `apps/auth/AGENTS.md`. Change
+`/api/auth/login?returnTo=/`. `apps/identity` (`identity`, on `F3_PROVIDER_PORT`) is the new provider;
+for a check of the provider itself, follow the headless recipe in `apps/identity/AGENTS.md`. Change
 these in either:
 
 | In the recipe                      | Use                                             |
 | ---------------------------------- | ----------------------------------------------- |
 | `localhost:3004` (auth2)           | `localhost:<auth2 port>`                        |
-| `localhost:3008` (provider)        | `localhost:<auth port>`                         |
+| `localhost:3008` (provider)        | `localhost:<identity port>`                     |
 | `localhost:3003`, `:3002`, `:3000` | this run's `me`, `admin`, `map` ports           |
 | `localhost:8025` (Mailpit)         | `localhost:<mailpit port>`                      |
 | `/tmp/jar`                         | `$RUN/jar/<label>` (one jar per signed-in user) |

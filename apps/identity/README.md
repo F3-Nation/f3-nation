@@ -22,7 +22,7 @@ who may do what and how it's verified is in the
 
 ```bash
 # From the monorepo root, after `pnpm local:setup` (Postgres, Mailpit, .env files)
-pnpm -F f3-auth dev        # http://localhost:3008
+pnpm -F f3-identity dev        # http://localhost:3008
 ```
 
 Port 3004 belongs to the frozen auth2 release, which `pnpm local:setup` runs
@@ -34,9 +34,9 @@ a script, follow the recipe in [`AGENTS.md`](AGENTS.md).
 Checks:
 
 ```bash
-pnpm -F f3-auth typecheck
-pnpm -F f3-auth lint
-pnpm -F f3-auth test       # needs the local Postgres (see Tests)
+pnpm -F f3-identity typecheck
+pnpm -F f3-identity lint
+pnpm -F f3-identity test       # needs the local Postgres (see Tests)
 ```
 
 ---
@@ -125,26 +125,25 @@ tests mock the provider.
 ## Deployment
 
 Auth builds from the shared Next.js Dockerfile,
-[`apps/Dockerfile.nextjs`](../Dockerfile.nextjs), with `APP=auth`, and runs
-on Cloud Run as the `f3-auth3` service in the `f3-authentication-staging` and
-`f3-authentication` projects.
+[`apps/Dockerfile.nextjs`](../Dockerfile.nextjs), with `APP=identity`, and runs
+on Cloud Run as the `identity` service in the `f3nation-identity-staging` and
+`f3nation-identity` projects.
 
 ```bash
 # Copy the example to one env file per environment and fill in the values
-cp apps/auth/.env.cloud-run.example apps/auth/.env.cloud-run.staging
-cp apps/auth/.env.cloud-run.example apps/auth/.env.cloud-run.prod
+cp apps/identity/.env.cloud-run.example apps/identity/.env.cloud-run.staging
+cp apps/identity/.env.cloud-run.example apps/identity/.env.cloud-run.prod
 
-# Push the provider's secret and env vars to the f3-auth3 service
-bash apps/auth/scripts/cloud-run-env.sh --env staging
-bash apps/auth/scripts/cloud-run-env.sh --env prod
+# Push the provider's secret and env vars to the identity service
+bash apps/identity/scripts/cloud-run-env.sh --env staging
+bash apps/identity/scripts/cloud-run-env.sh --env prod
 ```
 
-The script pushes only `better-auth-secret`. The service reads the database
-and email secrets that the `f3-auth` service in the same project owns, and
-the script never writes them. The service must already exist (deploy it
-once first). `BETTER_AUTH_SECRET` encrypts the stored signing keys, so the
-script refuses to replace a stored value unless `ROTATE_BETTER_AUTH_SECRET=1`
-is set, and it keeps earlier versions for a rollback.
+The script pushes only `better-auth-secret`. `BETTER_AUTH_SECRET` encrypts the
+stored signing keys, so the script refuses to replace a stored value unless
+`ROTATE_BETTER_AUTH_SECRET=1` is set, and it keeps earlier versions for a
+rollback. It also stops without changing anything unless the service runs as
+`cloudrun-identity`, the account every release deploys with.
 
 If `better-auth-secret` exists but has no enabled version (an earlier run
 stopped between creating it and adding its value, another run is in progress,
@@ -153,55 +152,77 @@ disabled version holds the value the signing keys were encrypted with, enable
 it. Otherwise, once no other run is going and `identity.jwks` is empty, run
 the script again with `RECOVER_BETTER_AUTH_SECRET=1`.
 
-The script also removes the variables only the old `f3-auth3` image read, so
-the first release in an environment goes in this order:
+A new environment goes in this order:
 
-1. **Before the release deploys, only add.** The provider refuses to start
-   without `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and `F3_API_AUDIENCE`, and
-   the deploy only swaps the image. Create `better-auth-secret` as a new
-   secret and let the service's runtime account read it
-   (`roles/secretmanager.secretAccessor`). Never add a version to or rotate
-   `auth-secret`: `f3-auth` reads it as `AUTH_SECRET`. Then add the values
-   without removing anything, so the running image keeps working:
+1. Set up the project with [GCP app setup](../../docs/GCP_APP_SETUP.md):
+   service `identity`, on a placeholder image, and runtime account
+   `cloudrun-identity`. Do these parts differently from the guide:
+   - **Names:** set `APP_NAME=auth` and `CLOUDRUN_SERVICE=identity`. The guide
+     builds the GitHub environment names from `APP_NAME`, and the deploy
+     accounts must trust `auth-staging` and `auth-production`, the ones
+     `deploy-identity.yml` runs in.
+   - **Cloud SQL access:** run its `f3data` commands for the deploy account
+     only. The runtime account gets access from `cloudsql_clients` in
+     [`infra/bootstrap`](../../infra/bootstrap/main.tf), which limits it to its
+     own environment's instance; the guide's command would let staging reach
+     the production database. An owner applies that stack once the runtime
+     accounts of both environments exist, because it grants both together, and
+     before the first deploy is approved.
+   - **GitHub environments:** don't add any. `auth-staging` and
+     `auth-production` are already in
+     [`infra/github`](../../infra/github/main.tf), and they deploy from
+     `identity@*` tags, not the `auth@*` the guide's pattern would give. An
+     owner applies that stack before the first release; until then GitHub
+     refuses its tag.
+   - **Map Custom Domains:** leave it until the deployed release passes its
+     health checks, so the public address never points at the placeholder.
+2. Enable Secret Manager
+   (`gcloud services enable secretmanager.googleapis.com --project=<project>`),
+   then create the secrets the service only references, each with a first
+   version holding that environment's value: `database-host`, `database-user`,
+   `database-password`, `database-name` and `email-server`. The script grants
+   the runtime account access to them but never writes their values.
+3. Count the signing keys in that environment's database:
+   `select count(*) from identity.jwks`. If there are none, use a new
+   `BETTER_AUTH_SECRET`, different in each environment. If there are any, stop
+   until you have the secret that encrypted them: with another one the provider
+   can't read its keys or sign tokens.
+4. Run the script. The provider refuses to start without its values, and a
+   deploy only swaps the image.
+5. Deploy the release and check `/api/health` and
+   `/api/auth/.well-known/openid-configuration` on the service's `run.app` URL.
+6. In production, turn on the alerts: an owner runs
+   `scripts/monitoring/setup-prod-alerts.sh`, then applies `infra/monitoring`
+   ([Production alerting](../../docs/ALERTING.md#run-the-script)). Without the
+   project's log counters the alerts stay silent.
+7. Map the custom domain.
 
-   ```bash
-   gcloud run services update f3-auth3 --project <project> --region us-central1 \
-     --update-env-vars BETTER_AUTH_URL=...,F3_API_AUDIENCE=...,EMAIL_FROM=...,F3_CHANNEL=... \
-     --update-secrets BETTER_AUTH_SECRET=better-auth-secret:latest
-   ```
-
-2. **Deploy the release** and check `/api/health` and
-   `/api/auth/.well-known/openid-configuration`.
-3. **Once it is live, run the script** with an env file that holds the same
-   `BETTER_AUTH_SECRET` (read it back with
-   `gcloud secrets versions access latest --secret better-auth-secret --project <project>`),
-   so the secret stays as it is and only the old variables go. Running it before the deploy would leave the old image
-   unable to start.
-
-Releases: `deploy-auth.yml` runs on tags matching `auth@*` and deploys Cloud
-Run service `f3-auth3` (image `f3-auth3`), served at
+Releases: `deploy-identity.yml` runs on tags matching `identity@*` and deploys
+Cloud Run service `identity` (image `identity`), served at
 `staging.auth3.f3nation.com` and `auth3.f3nation.com`. It never deploys
 `f3-auth`; see [auth2 is frozen](#auth2-is-frozen). The deploy attaches the
 Cloud SQL instance on every deploy (`--set-cloudsql-instances`) and caps the
 service at 4 instances of 4 database connections each, within the connection
 budget in [ADR 0004](../../docs/adr/0004-retire-pgbouncer.md).
 
-`f3-auth3` reads the referenced secrets as `:latest`, which Cloud Run
-resolves only when an instance starts. After `f3-auth`'s own script rotates
-one, roll a new `f3-auth3` revision in the same project:
+The service reads the referenced secrets as `:latest`, which Cloud Run
+resolves only when an instance starts. auth2 keeps its own copies of the
+database and email secrets in the `f3-authentication` projects, so change a
+credential in both places, then roll a new `identity` revision:
 
 ```bash
-gcloud run services update f3-auth3 --project <f3-authentication-staging|f3-authentication> --region us-central1 --update-env-vars=SECRETS_ROTATED_AT=$(date +%s)
+gcloud run services update identity --project <f3nation-identity-staging|f3nation-identity> --region us-central1 --update-env-vars=SECRETS_ROTATED_AT=$(date +%s)
 ```
 
 ---
 
 ## auth2 is frozen
 
-Cloud Run service `f3-auth` serves `auth2.f3nation.com` and
+Cloud Run service `f3-auth`, in the `f3-authentication-staging` and
+`f3-authentication` projects, serves `auth2.f3nation.com` and
 `staging.auth2.f3nation.com` from release `auth@2.10.3`, its last deploy.
 Apps whose `AUTH_PROVIDER_URL` points at an auth2 host sign in through it. No
-workflow redeploys it: `auth@` releases deploy to `f3-auth3`. Its code,
+workflow redeploys it: `identity@` releases deploy to the `identity` service. Its code,
 including the `scripts/cloud-run-env.sh` that targets `f3-auth` and owns the
 database and email secrets, lives only at that tag now.
 
@@ -224,13 +245,15 @@ RELEASE_VERSION=<the fix version> …`, pushes the image to the project's
    secrets change, run `scripts/cloud-run-env.sh` from the fix branch, not
    from `main`.
 3. An organization admin (the release-tags ruleset reserves tag creation)
-   tags the deployed commit, for example `auth2-fix@2.10.4`, never `auth@`,
-   which would deploy to `f3-auth3`, so the next fix branches from it.
+   tags the deployed commit, for example `auth2-fix@2.10.4`, so the
+   next fix branches from it.
 
 Never re-deploy an `auth@` tag up to and including `auth@2.10.3` with **Run
 workflow** using the tag's own workflow file, and never re-run an old Deploy
-Auth run: those workflow files still target `f3-auth`, so they would replace
-auth2 with an older release. Deploy Auth itself refuses those tags, so
-dispatching it from `main` can't put auth2 code on `f3-auth3` either.
+Auth run: those workflow files target `f3-auth`. The `auth-staging` and
+`auth-production` environments refuse them because they accept only `main` and
+`identity@*` tags. Keep `auth@*` out of both, or an old run could replace auth2
+with an older release. Deploy Identity accepts only `identity@` tags, so it
+can't put auth2 code on the `identity` service.
 
 auth2 is deleted once every app has moved off it.

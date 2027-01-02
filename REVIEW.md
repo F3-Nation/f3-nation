@@ -50,7 +50,7 @@ says it's covered. Each links to the rule it checks.
   unbounded page? ([rule](packages/api/AGENTS.md#authorization))
 - **CC-TOKENS:** Could a client-supplied claim, an unverified token, a
   replayed code or a non-atomic consume grant access?
-  ([rule](apps/auth/AGENTS.md#security-rules))
+  ([rule](apps/identity/AGENTS.md#security-rules))
 - **CC-MIGRATION:** Does the migration contain only its own change, run safely
   inside the single migration transaction, and avoid assuming table ownership
   or prod-only objects? ([rule](packages/db/AGENTS.md#migrations))

@@ -100,7 +100,7 @@ describe.runIf(target.inProcess)("JWT resolution", () => {
   });
 });
 
-// The other half of the producer/mirror drift guard: apps/auth's own test pins
+// The other half of the producer/mirror drift guard: auth2's own test pins
 // signAccessToken's output, this pins the fixture that imitates it. Both must
 // change together or one of the two goes red.
 describe("fixture token shape", () => {

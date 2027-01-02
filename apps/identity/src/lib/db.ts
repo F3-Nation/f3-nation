@@ -23,7 +23,7 @@ function createDb() {
     user: databaseUser,
     password: databasePassword,
     database: databaseName,
-    // Instances x max must fit ADR 0004's connection budget; deploy-auth.yml
+    // Instances x max must fit ADR 0004's connection budget; deploy-identity.yml
     // caps the instances. connect_timeout fails fast when the database is full.
     max: 4,
     connect_timeout: 10,

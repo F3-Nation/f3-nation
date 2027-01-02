@@ -19,7 +19,7 @@ body:
         - "Me — me.f3nation.com (apps/me)"
         - "Region pages — regions.f3nation.com (apps/region-pages)"
         - "Homepage — apps.f3nation.com (apps/homepage)"
-        - "Sign-in / F3 SSO (apps/auth)"
+        - "Sign-in / F3 SSO (apps/identity)"
         - "API — api.f3nation.com (apps/api)"
         - "PAX Vault and analytics data (apps/analytics)"
         - packages (shared code)

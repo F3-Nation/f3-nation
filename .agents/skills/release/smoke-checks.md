@@ -10,7 +10,10 @@ Keep this list to 2–3 checks per app; edit it here when an app changes.
 
 ## Auth
 
-- [ ] Sign in to any app: enter your email, enter the 6-digit code from the email, and land back in the app with no error page.
+The `identity` component. Sign in on its own page: an app that still uses auth2
+would pass without touching this release.
+
+- [ ] Open https://staging.auth3.f3nation.com in a private window and select **Sign in**. Enter your email, then the 6-digit code from the email. The page says **Signed in as** with your email.
 
 ## API
 

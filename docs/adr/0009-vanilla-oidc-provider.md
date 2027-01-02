@@ -5,8 +5,9 @@
 
 ## Amendments
 
-| #   | Date | Amended by | What changed |
-| --- | ---- | ---------- | ------------ |
+| #   | Date       | Amended by             | What changed                                                                                                                          |
+| --- | ---------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 2026-12-31 | Correction to this ADR | The provider's code is in `apps/identity`, so its OpenTofu stacks go in `apps/identity/infra/`. When they are adopted doesn't change. |
 
 ## Context
 
@@ -208,7 +209,7 @@ tables are deleted.
 
 Once auth2 and the legacy server are gone, `apps/auth/infra/{staging,production}`
 adopts the provider's Cloud Run service the same way `apps/me/infra` does, and the hand-run
-`cloud-run-env*.sh` scripts are deleted.
+`cloud-run-env*.sh` scripts are deleted. (see [Amendment 1](#amendments))
 
 ## Alternatives considered
 
@@ -260,7 +261,8 @@ adopts the provider's Cloud Run service the same way `apps/me/infra` does, and t
   sign-out, as OIDC defines.
 - Customization now has to justify itself against this ADR: any setting beyond
   Better Auth's defaults needs its reason recorded in the auth spec.
-- `auth@` releases deploy the new provider to its own Cloud Run service, and
+- `identity@` releases deploy the new provider to its own Cloud Run service,
+  `identity`, in its own `f3nation-identity` projects, and
   auth2 stays on `f3-auth` with no new releases until Admin and Me move. A
   security fix to it in that window goes out by hand from its last release tag.
 - Moving `auth.f3nation.com` from the legacy Firebase app takes a short planned

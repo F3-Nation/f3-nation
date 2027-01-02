@@ -1,0 +1,60 @@
+name: Deploy Identity
+
+# identity@ releases deploy apps/identity, the sign-in provider, to the `identity`
+# service in its own projects. The file is named after the release component:
+# the release tooling looks for deploy-<component>.yml. auth2 (the f3-auth
+# service in the f3-authentication projects) is frozen and nothing here
+# redeploys it; apps/identity/README.md ("auth2 is frozen") covers an emergency fix.
+
+on:
+  push:
+    tags:
+      - "identity@*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to (re-)deploy, e.g. identity@1.2.3"
+        required: true
+        type: string
+
+# Prevent concurrent deploys of the same tag
+concurrency:
+  group: deploy-identity-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+# Reusable workflows can't elevate GITHUB_TOKEN beyond what the caller grants.
+# id-token: write -> GCP OIDC (google-github-actions/auth); checks: read -> CI gate.
+permissions:
+  contents: read
+  id-token: write
+  checks: read
+
+jobs:
+  deploy:
+    uses: ./.github/workflows/_deploy-cloudrun.yml
+    with:
+      ref: ${{ inputs.tag }}
+      image_name: identity
+      service_name: identity
+      staging_project: f3nation-identity-staging
+      prod_project: f3nation-identity
+      tag_prefix: identity@
+      dockerfile: apps/Dockerfile.nextjs
+      app: identity
+      staging_environment: auth-staging
+      prod_environment: auth-production
+      staging_url: https://staging.auth3.f3nation.com
+      prod_url: https://auth3.f3nation.com
+      # Capped at 4 instances: each holds up to 4 database connections
+      # (apps/identity/src/lib/db.ts), and 16 keeps every service's total under
+      # ADR 0004's connection budget. More instances are safe for the limits:
+      # every one the provider keeps (Better Auth's request rate limits with
+      # rateLimit.storage "database", sign-in code guesses and the
+      # per-address send limit) lives in the database, so a second instance
+      # gives no caller a second budget.
+      # auth reaches the database over the /cloudsql socket. --set (not --add)
+      # keeps redeploys idempotent.
+      staging_flags: "--min-instances=1 --max-instances=4 --set-cloudsql-instances=f3data:us-central1:f3data-nonprod --service-account=cloudrun-identity@f3nation-identity-staging.iam.gserviceaccount.com"
+      prod_flags: "--min-instances=1 --max-instances=4 --set-cloudsql-instances=f3data:us-central1:f3data --service-account=cloudrun-identity@f3nation-identity.iam.gserviceaccount.com"
+    secrets:
+      posthog_key: ${{ secrets.POSTHOG_KEY }}
