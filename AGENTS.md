@@ -131,6 +131,10 @@ To post the report of open security advisories and their fix PRs to the
 private #security-managers Slack channel, follow
 [`.agents/skills/security-advisory-report/SKILL.md`](.agents/skills/security-advisory-report/SKILL.md).
 
+To post the top `cvg 1.0` issues that are ready to pick up to the
+#project-convergence Slack channel, follow
+[`.agents/skills/convergence-road-report/SKILL.md`](.agents/skills/convergence-road-report/SKILL.md).
+
 To address, respond to, or work through review feedback on a pull request,
 follow
 [`.agents/skills/address-pr-comments/SKILL.md`](.agents/skills/address-pr-comments/SKILL.md).
