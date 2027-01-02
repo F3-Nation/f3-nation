@@ -34,6 +34,7 @@ test("every 2026 holiday lands on its expected weekday", () => {
     "2026-11-27": "Day after Thanksgiving",
     "2026-12-24": "Christmas Eve",
     "2026-12-25": "Christmas",
+    "2026-12-31": "New Year's Eve",
   };
   for (const [date, name] of Object.entries(expected)) {
     assert.equal(holidayOn(HOLIDAYS, date), name, date);
@@ -48,6 +49,7 @@ test("a Saturday holiday is observed on the Friday before", () => {
   assert.equal(holidayOn(HOLIDAYS, "2026-07-04"), null);
   assert.equal(holidayOn(HOLIDAYS, "2027-06-18"), "Juneteenth");
   assert.equal(holidayOn(HOLIDAYS, "2022-12-23"), "Christmas Eve");
+  assert.equal(holidayOn(HOLIDAYS, "2022-12-30"), "New Year's Eve");
 });
 
 test("a Sunday holiday is observed on the Monday after", () => {
@@ -64,6 +66,10 @@ test("the entry listed first wins when two land on the same day", () => {
   assert.equal(holidayOn(HOLIDAYS, "2028-12-25"), "Christmas");
   // 2027: Christmas is a Saturday, observed on Christmas Eve.
   assert.equal(holidayOn(HOLIDAYS, "2027-12-24"), "Christmas");
+  // 2028: New Year's Eve is a Sunday, observed on New Year's Day itself.
+  const eve = HOLIDAYS.filter((rule) => rule.name === "New Year's Eve");
+  assert.equal(holidayOn(eve, "2029-01-01"), "New Year's Eve");
+  assert.equal(holidayOn(HOLIDAYS, "2029-01-01"), "New Year's Day");
 });
 
 test("a last-weekday rule finds the final one in the month", () => {
