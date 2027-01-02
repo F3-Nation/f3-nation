@@ -121,6 +121,11 @@ its channel.
   or times out, or it returns a server error, THEN the bot reads the event's
   roster: if the member is its Q, the sign-up counts as successful; otherwise
   they get an API error message.
+- **AC-16 — The Q's name notifies no one:** GIVEN a Q whose name reads as a
+  mention, such as `channel` or a member's Slack handle, WHEN the lineup posts
+  or is redrawn, THEN it shows `@` and that name without mentioning anyone. A
+  name over 200 characters is cut short with `…`, so that it can't stop the
+  lineup from posting.
 
 ## 5. Roles & authorization (RBAC)
 

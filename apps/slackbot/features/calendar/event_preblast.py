@@ -52,6 +52,7 @@ from utilities.database.special_queries import (
     upcoming_qs_awaiting_preblast,
 )
 from utilities.helper_functions import (
+    at_name,
     current_date_cst,
     escape_mrkdwn,
     extract_state_values,
@@ -1004,8 +1005,7 @@ def _format_attendance_user(attendance: AttendanceData, attendance_slack_dict: d
     slack_id = attendance_slack_dict.get(attendance.user_id)
     if slack_id:
         return f"<@{slack_id}>"
-    # The F3 name is member-supplied, so it is escaped before going into mrkdwn.
-    return f"@{escape_mrkdwn(attendance.f3_name or 'Unknown')}"
+    return at_name(attendance.f3_name or "Unknown")
 
 
 # ---------------------------------------------------------------------------

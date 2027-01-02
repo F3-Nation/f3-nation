@@ -1238,6 +1238,14 @@ def defuse_typed_text(text: str) -> str:
     return defuse_mentions(defuse_mention_codes(text))
 
 
+def at_name(name: str) -> str:
+    """A member's name for mrkdwn as `@name` that mentions no one, whatever the name is. `listed_name` cuts a long one.
+
+    Every @ gets a word joiner, including those in web addresses, so names cannot notify members even when the link
+    stops working."""
+    return f"@{listed_name(name)}".replace("@", "@\u2060")
+
+
 # Escaping can make a name five times longer, so a line holding two names at this length still fits a Slack section.
 LISTED_NAME_LIMIT = 200
 

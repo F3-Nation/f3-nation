@@ -296,7 +296,7 @@ def test_queries_preserve_events_without_matching_identity(query_data, module, h
         assert items[0].slack_avatar_url is None
         blocks = q_lineups.build_lineup_blocks(items, items[0].org)
         assert len(blocks) == 1
-        assert ("@Synthetic F3 Q" if has_q else "*OPEN!*") in blocks[0]["text"]["text"]
+        assert ("@\u2060Synthetic F3 Q" if has_q else "*OPEN!*") in blocks[0]["text"]["text"]
         if not has_q:
             assert blocks[0]["accessory"]["value"] == "1"
 
@@ -342,7 +342,7 @@ def test_lineup_sends_one_entry_with_selected_name_and_avatar(query_data, monkey
     assert (start, end) == (EVENT_DATE, date(2026, 11, 15))
     entries = [block for block in blocks if "Bootcamp" in block.get("text", {}).get("text", "")]
     assert len(entries) == 1
-    assert "@Selected Slack Q" in entries[0]["text"]["text"]
+    assert "@\u2060Selected Slack Q" in entries[0]["text"]["text"]
     assert entries[0]["accessory"]["image_url"] == SLACK_AVATAR
 
 
