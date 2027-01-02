@@ -848,6 +848,42 @@ describe("Position Router", () => {
       expect(userIds).not.toContain(user1.id);
     });
 
+    it("should keep existing assignments when a replacement insert fails", async () => {
+      const region = await createTestRegion();
+      const user = await createTestUser();
+      const pos = await createTestPosition({ orgId: region.id });
+
+      const editorSession = createEditorSession({
+        orgId: region.id,
+        orgName: region.name,
+      });
+      await mockAuthWithSession(editorSession);
+
+      await createTestAssignment(pos.id, region.id, user.id);
+
+      const client = createTestClient();
+      const error: unknown = await client.position
+        .updateAssignments({
+          orgId: region.id,
+          assignments: [
+            { positionId: pos.id, userIds: [user.id, 2_147_483_647] },
+          ],
+        })
+        .catch((caught: unknown) => caught);
+
+      const assignments = await db
+        .select()
+        .from(schema.positionsXOrgsXUsers)
+        .where(
+          and(
+            eq(schema.positionsXOrgsXUsers.positionId, pos.id),
+            eq(schema.positionsXOrgsXUsers.orgId, region.id),
+          ),
+        );
+      expect(assignments.map((a) => a.userId)).toEqual([user.id]);
+      expect(error).toMatchObject({ code: "CONFLICT" });
+    });
+
     it("should handle empty userIds (remove all assignments)", async () => {
       const region = await createTestRegion();
       const user = await createTestUser();
