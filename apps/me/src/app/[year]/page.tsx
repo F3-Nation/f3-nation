@@ -7,6 +7,8 @@ import { isApiUnavailableError } from "@acme/shared/common/api-availability";
 import { ApiUnavailable } from "@acme/ui/api-unavailable";
 import { BreakdownInvite } from "@/components/breakdown/breakdown-invite";
 import { BreakdownStory } from "@/components/breakdown/breakdown-story";
+import { BreakdownYearSelect } from "@/components/breakdown/breakdown-year-select";
+
 import { env } from "@/env";
 import { getMyBreakdown, isProcedureNotFoundError } from "@/lib/api/client";
 import { checkSession } from "@/lib/auth/server";
@@ -119,7 +121,12 @@ export default async function BreakdownPage({ params }: PageProps) {
   }
 
   if (breakdown.totals.posts === 0) {
-    return <NothingOnRecord breakdown={breakdown} />;
+    return (
+      <NothingOnRecord
+        breakdown={breakdown}
+        currentYear={now.getUTCFullYear()}
+      />
+    );
   }
 
   // Last year, for the comparison scene: all of it against a finished year,
@@ -146,6 +153,7 @@ export default async function BreakdownPage({ params }: PageProps) {
   }
   return (
     <BreakdownStory
+      key={year}
       breakdown={breakdown}
       previous={previous}
       currentYear={now.getUTCFullYear()}
@@ -154,12 +162,21 @@ export default async function BreakdownPage({ params }: PageProps) {
 }
 
 /** A year with no posts recorded: say so plainly, and point somewhere. */
-function NothingOnRecord({ breakdown }: { breakdown: Breakdown }) {
+function NothingOnRecord({
+  breakdown,
+  currentYear,
+}: {
+  breakdown: Breakdown;
+  currentYear: number;
+}) {
   const { year, previousYear, lifetime } = breakdown;
   const lastYear = year - 1;
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center bg-[hsl(var(--f3-black))] p-4 text-[#f8f4ea]">
       <div className="w-full max-w-md rounded-2xl bg-[hsl(var(--f3-charcoal))] p-6 ring-1 ring-white/10">
+        <div className="mb-4 flex justify-end">
+          <BreakdownYearSelect year={year} currentYear={currentYear} />
+        </div>
         <p className="text-xs font-semibold tracking-[0.3em] text-amber-400 uppercase">
           {`Your ${year}`}
         </p>

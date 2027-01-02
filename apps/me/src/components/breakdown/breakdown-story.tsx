@@ -8,6 +8,7 @@ import type { Breakdown } from "@/lib/breakdown/story";
 import { buildBreakdownView } from "@/lib/breakdown/view";
 import { breakdownDisplay } from "./breakdown-font";
 import { BreakdownGate } from "./breakdown-gate";
+import { BreakdownYearSelect } from "./breakdown-year-select";
 import { Face } from "./face";
 import type { SceneId } from "./scenes";
 import { scenesFor } from "./scenes";
@@ -189,6 +190,7 @@ export function BreakdownStory({
         onTouchEnd={onTouchEnd}
       >
         <header className="bb-chrome">
+          <BreakdownYearSelect year={data.year} currentYear={currentYear} />
           {started ? (
             <div
               className="bb-progress"
