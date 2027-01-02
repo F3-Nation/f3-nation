@@ -12,6 +12,7 @@
  *      it is claimed but pr-review-inline hasn't run yet
  *   🧪 claimed, needs pr-local-test
  *   ✅ claimed, needs final review, approval and merge
+ *   🏛️ under impact review, waiting on a codeowners' vote
  *   💬 the author replied in every open thread and asked a reviewer
  *      something; the reviewer answers, and the author resolves
  *   ✍️ the author owes a reply, push or description edit that nobody else
@@ -19,7 +20,9 @@
  *      nudge reason, or an exempt one)
  *
  * A PR that is its author's turn under pr-author-nudge.cjs is in no list, so
- * the report and the author reminders never disagree. An exempt PR (ghost or
+ * the report and the author reminders never disagree. The exception is 🏛️: a
+ * PR waiting on a vote is listed even then. A denied one is listed under
+ * ✍️ until the author answers, unless the nudge already reminds them. An exempt PR (ghost or
  * bot author, `keep-open` label) is listed even then: the nudge never
  * reminds anyone about it. For the same reason a PR only pr-triage says is
  * the author's turn is listed under ✍️. The 🟢🟡🔴 light is how long the PR
@@ -48,6 +51,7 @@ const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 const SLACK_ID = /^[UW][A-Z0-9]+$/;
 
 const LISTS = [
+  ["decision", "🏛️ Impact review open (react in #codeowners)"],
   ["owner", "🙋 Needs a codeowner (run `/pr-review-inline`)"],
   ["local", "🧪 Needs `/pr-local-test`"],
   ["final", "✅ Needs final review, approval and merge"],
@@ -144,11 +148,35 @@ function place(pr, facts, codeowners, slackIds) {
     logins.map((l) => mention(l, slackIds)).join(" ");
   const author = mention(pr.author, slackIds);
 
+  // The nudge reminds this author, so the author lists leave them to it.
+  const nudged = facts.reasons?.length && !facts.exempt;
+
+  // An impact review holds the PR's code review. While it waits on a vote it is
+  // the codeowners', whatever else the author owes. After a ❌ it is the
+  // author's until they answer, and then a new vote is due.
+  if (facts.impact && bucket !== "DRAFT") {
+    if (facts.impact === "denied" && pr.authorOwes) {
+      if (nudged) return null;
+      return {
+        list: "author",
+        since: pr.owedSince || pr.turnSince,
+        details: [
+          `by ${author}`,
+          "impact review denied",
+          ...(claimed ? [mentions(claimers)] : []),
+        ],
+      };
+    }
+    return {
+      list: "decision",
+      details: [`by ${author}`, ...(claimed ? [mentions(claimers)] : [])],
+    };
+  }
+
   // A codeowner's comment, or the fixes or description edit a local test
   // asked for, is the author's turn to pr-triage but no reason to the nudge,
   // so nobody else would remind them; nor does the nudge for an exempt PR,
   // even one waiting only on its open threads.
-  const nudged = facts.reasons?.length && !facts.exempt;
   if (bucket === "THREADS" && !nudged && (pr.authorOwes || facts.exempt)) {
     // Triage's note already includes owedNote, beside any open threads.
     const note = pr.note || pr.owedNote;
@@ -289,7 +317,8 @@ function fullListSections(heading, entries) {
 /**
  * Whether the report lists a board PR, given its `summarize()` facts: false
  * for a PR that is its author's turn, a draft, or in a stage a codeowner
- * can't act on yet.
+ * can't act on yet. The exception is a PR waiting on an impact vote, which is
+ * listed whatever else its author owes.
  */
 const isListed = (pr, facts) =>
   Boolean(facts) &&

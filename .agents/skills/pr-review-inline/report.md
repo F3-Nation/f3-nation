@@ -9,22 +9,26 @@ Write these sections in this order:
    inventory, blast radius, mechanical changes.
 2. **Description accuracy** — the block from "Compare the diff against the PR's stated intent": unsupported claims, undocumented changes,
    contradictions.
-3. **Comments posted** — count by severity, with the link to the review (its `html_url`)
+3. **Impact review** — whether the PR was flagged, for which criteria, its state (asked, approved,
+   denied or nothing flagged) and the Slack link. When the run stopped for it, say that the code
+   wasn't reviewed, write "not assessed" under Description accuracy without fetching the title or body, and
+   leave out the sections about findings.
+4. **Comments posted** — count by severity, with the link to the review (its `html_url`)
    (or, for `--dry-run`, the drafts in full with their `path:line`). For a clean review, the
    link to the "no issues" comment.
-4. **Resolved threads** — how many were checked and how many turned out not to be fixed, with a
+5. **Resolved threads** — how many were checked and how many turned out not to be fixed, with a
    link to each new comment; then each problem left in the code on purpose, with its thread and
    the reason given. "None to check" when there were none.
-5. **Skipped** — duplicates (and which existing comment each matched), findings dropped or
+6. **Skipped** — duplicates (and which existing comment each matched), findings dropped or
    downgraded in verification, and any dropped for line-not-in-diff or for having no changed
    line to attach to.
-6. **Merge conflicts** — any files that conflict with the base branch, or that the conflict
+7. **Merge conflicts** — any files that conflict with the base branch, or that the conflict
    state is unknown. Never call the PR ready to merge while it conflicts: it can't merge until
    the author resolves them.
-7. **Safety checklist** (gated PRs only) — one line per safety-checklist item the diff touches,
+8. **Safety checklist** (gated PRs only) — one line per safety-checklist item the diff touches,
    or "none touched". If the gated lookup failed, say the PR was treated as gated for that
    reason.
-8. **Provenance** — what actually ran and what didn't, so the user can judge how much the
+9. **Provenance** — what actually ran and what didn't, so the user can judge how much the
    review covers:
    - the agent tool and model that ran the review; the depth (full or light) and the "Pick the depth"
      condition that decided it; which seats ran (by lens); whether each was a sub-agent or a
@@ -40,8 +44,8 @@ Write these sections in this order:
    - what was blocked: permission refusals, missing tools, comments dropped for
      line-not-in-diff, and the clean-review comment if it couldn't be posted
    - token usage or cost, only if the harness measured it
-9. **Cleanup** — confirmation that this run's refs and `/tmp` folder were removed; if one was
-   not, or was kept on purpose, what is left and the exact command that removes it.
+10. **Cleanup** — confirmation that this run's refs and `/tmp` folder were removed; if one was
+    not, or was kept on purpose, what is left and the exact command that removes it.
 
 Sections 1 and 2 are required and lead the report; they stand whether or not any comments were
 posted.

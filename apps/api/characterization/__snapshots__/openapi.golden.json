@@ -20349,6 +20349,312 @@
         ]
       }
     },
+    "/v1/org/region/{id}": {
+      "patch": {
+        "description": "Update a region's details and, with `admins`, who holds the admin role on it, in one transaction: either everything is saved or nothing is. Fields left out keep their stored value. An org that isn't a region, or a new admin whose account doesn't exist or isn't active, returns BAD_REQUEST. The list may end up with no admin. Requires a person: accepts calls made on behalf of a user by an API key that may act for users, and refuses a key acting as itself.\n\n**Required permissions:** Manage entities (`entities.manage`), Manage security (`security.manage`) on the org the request acts on.",
+        "operationId": "org.saveRegionDetails",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The region's organization ID",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "admins": {
+                    "description": "Changes to who holds the admin role on the region itself. Omit it to keep the list.",
+                    "properties": {
+                      "adminUserIds": {
+                        "description": "Which of managedUserIds should be admins of the region; the rest stop being admins of it",
+                        "items": {
+                          "maximum": 2147483647,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "maxItems": 1000,
+                        "type": "array"
+                      },
+                      "managedUserIds": {
+                        "description": "User IDs whose admin role this call decides. Everyone else's is left alone.",
+                        "items": {
+                          "maximum": 2147483647,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "maxItems": 1000,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "managedUserIds",
+                      "adminUserIds"
+                    ],
+                    "type": "object"
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region description. Null or blank clears it; omit it to keep it."
+                  },
+                  "email": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region email address. Null or blank clears it; omit it to keep it."
+                  },
+                  "facebook": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region Facebook link or name, as typed. Null or blank clears it; omit it to keep it."
+                  },
+                  "instagram": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region Instagram link or handle, as typed. Null or blank clears it; omit it to keep it."
+                  },
+                  "logoUrl": {
+                    "description": "URL of an already uploaded logo. Omit it to keep the logo.",
+                    "format": "uri",
+                    "type": "string"
+                  },
+                  "meta": {
+                    "additionalProperties": false,
+                    "description": "Region metadata to set. Other stored keys stay as they are, and any other key is refused.",
+                    "properties": {
+                      "region_default_pv_filters": {
+                        "description": "Query string of the region's default PAX Vault filters",
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "region_default_pv_filters"
+                    ],
+                    "type": "object"
+                  },
+                  "name": {
+                    "description": "Region name",
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "twitter": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region Twitter link or handle, as typed. Null or blank clears it; omit it to keep it."
+                  },
+                  "website": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Region website, an http or https URL. Null or blank clears it; omit it to keep it."
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "adminUserIds": {
+                      "description": "Every user with the admin role on the region itself",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "org": {
+                      "description": "The region as saved",
+                      "properties": {
+                        "description": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region description"
+                        },
+                        "email": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region email"
+                        },
+                        "facebook": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region Facebook"
+                        },
+                        "id": {
+                          "description": "Organization ID",
+                          "type": "number"
+                        },
+                        "instagram": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region Instagram"
+                        },
+                        "logoUrl": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region logo URL"
+                        },
+                        "meta": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": {},
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region metadata"
+                        },
+                        "name": {
+                          "description": "Region name",
+                          "type": "string"
+                        },
+                        "twitter": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region Twitter"
+                        },
+                        "website": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region website"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "description",
+                        "website",
+                        "email",
+                        "twitter",
+                        "facebook",
+                        "instagram",
+                        "logoUrl",
+                        "meta"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "org",
+                    "adminUserIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Save region details and admins",
+        "tags": [
+          "org"
+        ],
+        "x-required-permissions": [
+          "entities.manage",
+          "security.manage"
+        ]
+      }
+    },
     "/v1/ping": {
       "get": {
         "description": "Check if the API is alive and responding. No authentication required. Useful for monitoring and testing connectivity.",
