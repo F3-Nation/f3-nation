@@ -98,8 +98,7 @@ All refresh paths share one function:
 Every write to the token fields, including the store's `save` after an OAuth
 install, happens under the same lock. A write never replaces a token with one
 that expires earlier, and never replaces a rotating token with one that has no
-expiry. A stored token with no expiry never blocks a write, so an exchange or
-reinstall always replaces it.
+expiry. An unblocked token without an expiry allows exchange or reinstall.
 
 A transaction that locks the workspace's row during a slow call, as a manual
 achievement award does, first takes the same advisory lock in shared mode
@@ -247,7 +246,9 @@ refreshes earlier than its window.
   Timeouts, rate limits, server errors, failed writes and decryption errors
   do not establish a block. If recording the block fails, the getter and Bolt
   can still fall back to the stored token. A rejected or rolled-back save leaves the block
-  intact. Saving a different access token and a refresh token under the
+  intact. Delayed save retries cannot undo a block. After credential deletion,
+  only an OAuth installation can restore a blocked workspace, including with
+  a non-rotating token. Otherwise, saving a different access token and a refresh token under the
   expiry guard clears both fields in the same transaction.
 
 ## 5. Roles & authorization (RBAC)

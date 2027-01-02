@@ -23,6 +23,7 @@ from tests.utilities.slack_tokens.test_refresh_postgres import (
     STORED_TOKEN,
     TEAM_ID,
     FakeRotator,
+    _rejection,
     _row,
     _seed,
     encryption_key,  # noqa: F401  (autouse fixture)
@@ -355,3 +356,19 @@ def test_bolt_authorize_never_rotates(isolated_postgres, monkeypatch, lock_times
     assert bolt_rotations == []
     assert save_bot_calls == []
     assert fake.calls == (0 if lock_times_out else 1)
+
+
+def test_oauth_reinstall_after_delete(isolated_postgres, rotator):  # noqa: F811
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    rotator.error = _rejection("app_uninstalled")
+    installations = SlackSpaceInstallationStore()
+    assert installations.find_bot(enterprise_id=None, team_id=TEAM_ID) is None
+    installations.delete_bot(enterprise_id=None, team_id=TEAM_ID)
+    installations.save_bot(_installation().to_bot())
+    assert _row(isolated_postgres)["bot_refresh_error"] == "app_uninstalled"
+
+    installations.save(_installation(bot_refresh_token=None, bot_token_expires_at=None))
+    row = _row(isolated_postgres)
+    assert row["bot_refresh_error"] is None
+    assert row["bot_refresh_blocked_at"] is None
+    assert installations.find_bot(enterprise_id=None, team_id=TEAM_ID).bot_token == NEW_TOKEN

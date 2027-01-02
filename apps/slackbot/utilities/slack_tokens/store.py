@@ -47,7 +47,10 @@ class SlackSpaceInstallationStore(InstallationStore):
         # exception escapes its OAuth callback as a bare 500.
         try:
             saved = save_bot_locked(
-                installation.to_bot(), team_id=installation.team_id, workspace_name=installation.team_name
+                installation.to_bot(),
+                team_id=installation.team_id,
+                workspace_name=installation.team_name,
+                oauth_install=True,
             )
         except TokenSaveError:
             # `save_bot_locked` already logged `slack.token.refresh_failed`.
@@ -56,7 +59,6 @@ class SlackSpaceInstallationStore(InstallationStore):
             log_refresh_failure(installation.team_id, e, path="install")
             raise BoltError("The installation was not saved") from None
         if not saved:
-            # The save guard refused a token that expires before the stored rotating one, or never expires.
             _log_refused("slack.token.install_refused", installation.team_id)
             raise BoltError("The installation was not saved")
 
