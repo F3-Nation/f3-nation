@@ -53,6 +53,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
 } from "vitest";
 import {
   cleanup,
@@ -2122,6 +2123,136 @@ describe("User Router", () => {
       }
     });
 
+    // The handler looks the nation up by name, and getOrCreateF3NationOrg returns
+    // whichever nation org comes first, so match the handler.
+    const getNamedNation = async () => {
+      const [existing] = await db
+        .select({ id: schema.orgs.id })
+        .from(schema.orgs)
+        .where(
+          and(
+            eq(schema.orgs.orgType, "nation"),
+            eq(schema.orgs.name, "F3 Nation"),
+          ),
+        )
+        .limit(1);
+      if (existing) return existing;
+      const [created] = await db
+        .insert(schema.orgs)
+        .values({ name: "F3 Nation", orgType: "nation", isActive: true })
+        .returning({ id: schema.orgs.id });
+      if (!created) throw new Error("F3 Nation org not created");
+      createdF3NationIds.push(created.id);
+      return created;
+    };
+
+    const createUserWithRole = async (orgId: number) => {
+      const [user] = await db
+        .insert(schema.users)
+        .values({
+          email: `delete-guard-${uniqueId()}@example.com`,
+          f3Name: "DeleteGuard",
+        })
+        .returning({ id: schema.users.id });
+      if (!user) throw new Error("test user not created");
+      onTestFinished(() => cleanup.user(user.id));
+      const [role] = await db
+        .select({ id: schema.roles.id })
+        .from(schema.roles)
+        .where(eq(schema.roles.name, "editor"))
+        .limit(1);
+      if (!role) throw new Error("editor role not seeded");
+      await db
+        .insert(schema.rolesXUsersXOrg)
+        .values({ userId: user.id, orgId, roleId: role.id });
+      return user;
+    };
+
+    const expectUserAndRoleKept = async (userId: number) => {
+      const users = await db
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.id, userId));
+      expect(users).toEqual([{ id: userId }]);
+      const roles = await db
+        .select({ userId: schema.rolesXUsersXOrg.userId })
+        .from(schema.rolesXUsersXOrg)
+        .where(eq(schema.rolesXUsersXOrg.userId, userId));
+      expect(roles).toEqual([{ userId }]);
+    };
+
+    it("rejects a malformed id and deletes nobody", async () => {
+      const nation = await getNamedNation();
+      const user = await createUserWithRole(nation.id);
+      await mockAuthWithSession(
+        createRegionAdminSession({ orgId: nation.id, orgName: "F3 Nation" }),
+      );
+      const client = createTestClient();
+
+      for (const id of [
+        0,
+        -1,
+        1.5,
+        2_147_483_648,
+        "",
+        "2147483648",
+        // Number() turns each of these into the test user's id.
+        `${user.id}.0`,
+        `${user.id}.0000000000000001`,
+        `${user.id}e0`,
+        `0x${user.id.toString(16)}`,
+        ` ${user.id} `,
+      ]) {
+        await expect(
+          client.user.delete({ id }),
+          `id ${JSON.stringify(id)}`,
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      }
+      await expectUserAndRoleKept(user.id);
+    });
+
+    it("rejects an admin of another org after accepting ids up to both bounds", async () => {
+      const nation = await getNamedNation();
+      const [region] = await db
+        .insert(schema.orgs)
+        .values({
+          name: `Delete guard region ${uniqueId()}`,
+          orgType: "region",
+          parentId: nation.id,
+          isActive: true,
+        })
+        .returning({ id: schema.orgs.id });
+      if (!region) throw new Error("region not created");
+      onTestFinished(() => cleanup.org(region.id));
+      const user = await createUserWithRole(nation.id);
+      await mockAuthWithSession(
+        createRegionAdminSession({ orgId: region.id, orgName: "Region" }),
+      );
+      const client = createTestClient();
+
+      // The handler's own message proves the id passed validation.
+      for (const id of [1, 2_147_483_647, user.id, `${user.id}`]) {
+        await expect(client.user.delete({ id })).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+          message: "You must be an F3 Nation admin to delete users.",
+        });
+      }
+      await expectUserAndRoleKept(user.id);
+    });
+
+    it("returns NOT_FOUND for a valid id that matches no user", async () => {
+      const nation = await getNamedNation();
+      const user = await createUserWithRole(nation.id);
+      await cleanup.user(user.id);
+      await mockAuthWithSession(
+        createRegionAdminSession({ orgId: nation.id, orgName: "F3 Nation" }),
+      );
+
+      await expect(
+        createTestClient().user.delete({ id: user.id }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND", message: "User not found" });
+    });
+
     it("should delete a user and their roles", async () => {
       const dbInstance = db;
 
@@ -2217,9 +2348,10 @@ describe("User Router", () => {
         });
 
         // Delete the user
-        await client.user.delete({
+        const result = await client.user.delete({
           id: testUser.id,
         });
+        expect(result).toEqual({ userId: testUser.id });
 
         // Verify user is deleted
         const [deletedUser] = await dbInstance
