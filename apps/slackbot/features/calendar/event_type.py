@@ -13,7 +13,7 @@ from infrastructure.api_client import get_api_event_type_repository
 from utilities.bot_logger import post_bot_log
 from utilities.builders import add_loading_form, send_error_response
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import safe_convert, safe_get
+from utilities.helper_functions import plain_name, safe_convert, safe_get
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
 
 # ---------------------------------------------------------------------------
@@ -217,7 +217,7 @@ def handle_event_type_add(body: dict, client: WebClient, logger: Logger, context
         post_bot_log(
             client=client,
             region_record=region_record,
-            text=f":pencil2: Event type edited: {event_type_name} by <@{slack_user_id or 'app'}>",
+            text=f":pencil2: Event type edited: {plain_name(event_type_name)} by <@{slack_user_id or 'app'}>",
             logger=logger,
         )
     else:
@@ -225,7 +225,7 @@ def handle_event_type_add(body: dict, client: WebClient, logger: Logger, context
         post_bot_log(
             client=client,
             region_record=region_record,
-            text=f":heavy_plus_sign: Event type created: {event_type_name} by <@{slack_user_id or 'app'}>",
+            text=f":heavy_plus_sign: Event type created: {plain_name(event_type_name)} by <@{slack_user_id or 'app'}>",
             logger=logger,
         )
 
@@ -266,7 +266,7 @@ def handle_event_type_edit_delete(
         post_bot_log(
             client=client,
             region_record=region_record,
-            text=f":wastebasket: Event type deleted: {event_type.name if event_type else event_type_id} by <@{slack_user_id or 'app'}>",  # noqa: E501
+            text=f":wastebasket: Event type deleted: {plain_name(event_type.name) if event_type else event_type_id} by <@{slack_user_id or 'app'}>",  # noqa: E501
             logger=logger,
         )
 

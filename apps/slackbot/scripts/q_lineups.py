@@ -35,6 +35,7 @@ from utilities.helper_functions import (
     escape_mrkdwn,
     get_user,
     log_error_event,
+    plain_name,
     safe_convert,
     safe_get,
 )
@@ -224,11 +225,11 @@ def build_lineup_blocks(org_events: List[PreblastItem], org: Org) -> List[dict]:
 
     for event in org_events:
         if event.event.series_exception == Series_Exception.closed:
-            label = f"*{event.event.start_date.strftime('%A, %m/%d')}*\n{event.event_type.name} {event.event.start_time}\n*CLOSED.*"  # noqa
+            label = f"*{event.event.start_date.strftime('%A, %m/%d')}*\n{plain_name(event.event_type.name)} {event.event.start_time}\n*CLOSED.*"  # noqa
             accessory = None
         elif event.q_user_id is not None:
             q_label = f"@{escape_mrkdwn(event.q_name)}" if event.q_name else "Q signed up"
-            label = f"*{event.event.start_date.strftime('%A, %m/%d')}*\n{event.event_type.name} {event.event.start_time}\n{q_label}"  # noqa
+            label = f"*{event.event.start_date.strftime('%A, %m/%d')}*\n{plain_name(event.event_type.name)} {event.event.start_time}\n{q_label}"  # noqa
             placeholder_url = "https://www.publicdomainpictures.net/pictures/40000/t2/question-mark.jpg"
             image_url = event.slack_avatar_url or event.q_avatar_url or placeholder_url
             # Slack rejects the whole message if it can't download an image (local emulator avatars).
@@ -239,7 +240,7 @@ def build_lineup_blocks(org_events: List[PreblastItem], org: Org) -> List[dict]:
                 alt_text="Q Lineup",
             )
         else:
-            label = f"*{event.event.start_date.strftime('%A, %m/%d')}*\n{event.event_type.name} {event.event.start_time}\n*OPEN!*"  # noqa
+            label = f"*{event.event.start_date.strftime('%A, %m/%d')}*\n{plain_name(event.event_type.name)} {event.event.start_time}\n*OPEN!*"  # noqa
             # image_url = "https://www.publicdomainpictures.net/pictures/40000/t2/question-mark.jpg"
             accessory = ButtonElement(
                 label=":calendar: Sign Up to Lead!",

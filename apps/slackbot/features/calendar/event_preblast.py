@@ -62,6 +62,7 @@ from utilities.helper_functions import (
     get_user_names,
     log_error_event,
     parse_rich_block,
+    plain_names,
     replace_user_channel_ids,
     safe_convert,
     safe_get,
@@ -1568,8 +1569,8 @@ def build_preblast_info(
             location_display += f" - {loc_name}"
 
     # Build event details string
-    event_type_display = " / ".join(event.event_type_names) if event.event_type_names else "TBD"
-    event_tag_display = ", ".join(event.event_tag_names) if event.event_tag_names else None
+    event_type_display = plain_names(event.event_type_names, " / ") if event.event_type_names else "TBD"
+    event_tag_display = plain_names(event.event_tag_names) if event.event_tag_names else None
 
     event_details = (
         f"*Preblast: {escape_mrkdwn(event.name or '')}*"

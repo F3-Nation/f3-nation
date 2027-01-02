@@ -1964,3 +1964,15 @@ def test_inactive_user_names_skips_the_lookup_without_linked_users(monkeypatch):
 )
 def test_listed_names_names_as_many_as_fit_and_counts_the_rest(names, limit, expected):
     assert helper_functions.listed_names(names, limit) == expected
+
+
+@pytest.mark.parametrize(
+    "names,expected",
+    [
+        (["Ruck & Run", "@here"], "Ruck &amp; Run / @\u2060here"),
+        # Escaped, three names this long would take 3,000 characters, the most a whole Slack section may hold.
+        (["&" * 300] * 3, "&amp;" * 200 + "… and 2 more"),
+    ],
+)
+def test_plain_names_notify_no_one_and_leave_room_in_a_section(names, expected):
+    assert helper_functions.plain_names(names, " / ") == expected

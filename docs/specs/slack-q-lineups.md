@@ -121,6 +121,10 @@ its channel.
   or times out, or it returns a server error, THEN the bot reads the event's
   roster: if the member is its Q, the sign-up counts as successful; otherwise
   they get an API error message.
+- **AC-17 — Event type names notify no one:** GIVEN an event type whose name is
+  or contains a mention, such as `@channel` or `<!channel>`, WHEN the lineup
+  posts or is redrawn, THEN the name shows as plain text. A name longer than 200
+  characters is cut short.
 
 ## 5. Roles & authorization (RBAC)
 

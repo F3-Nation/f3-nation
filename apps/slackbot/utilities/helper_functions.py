@@ -1251,20 +1251,37 @@ def listed_name(name: str, limit: int = LISTED_NAME_LIMIT) -> str:
     return escape_mrkdwn(name[:limit]) + "…"
 
 
+def plain_name(name: str) -> str:
+    """A name shown as plain text in mrkdwn: escaped, cut short when very long, and with any mention defused.
+
+    Every @ gets the word joiner, also in a web address, where `defuse_mentions` would leave it."""
+    return listed_name(name).replace("@", "@\u2060")
+
+
 # Leaves room in a Slack section for the sentence around the names.
 LISTED_NAMES_LIMIT = 2000
 
 
-def listed_names(names: List[str], limit: int = LISTED_NAMES_LIMIT) -> str:
-    """The names escaped for mrkdwn and joined with commas: as many as fit in `limit` characters, then how many
+def listed_names(names: List[str], limit: int = LISTED_NAMES_LIMIT, separator: str = ", ") -> str:
+    """The names escaped for mrkdwn and joined with `separator`: as many as fit in `limit` characters, then how many
     were left out."""
     shown = ""
     for index, name in enumerate(names):
-        longer = f"{shown}, {listed_name(name)}" if shown else listed_name(name)
+        longer = f"{shown}{separator}{listed_name(name)}" if shown else listed_name(name)
         if len(longer) > limit:
             return f"{shown} and {len(names) - index} more"
         shown = longer
     return shown
+
+
+# The longest that one escaped name gets, so a line always shows at least its first name.
+PLAIN_NAMES_LIMIT = 5 * LISTED_NAME_LIMIT + 1
+
+
+def plain_names(names: List[str], separator: str = ", ") -> str:
+    """The names as in `listed_names`, with any mention defused as in `plain_name`, short enough for one line of a
+    Slack section that holds more."""
+    return listed_names([name.replace("@", "@\u2060") for name in names], PLAIN_NAMES_LIMIT, separator)
 
 
 def upload_files_to_storage(

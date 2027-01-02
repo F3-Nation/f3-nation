@@ -18,7 +18,7 @@ from utilities.bot_logger import post_bot_log
 from utilities.builders import add_loading_form
 from utilities.constants import EVENT_TAG_COLORS
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import safe_convert, safe_get
+from utilities.helper_functions import plain_name, safe_convert, safe_get
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
 
 # Action IDs
@@ -165,7 +165,7 @@ def handle_event_tag_add(body: dict, client: WebClient, logger: Logger, context:
             post_bot_log(
                 client=client,
                 region_record=region_record,
-                text=f":pencil2: Event tag edited: {event_tag_name} ({event_color}) by <@{slack_user_id or 'app'}>",
+                text=f":pencil2: Event tag edited: {plain_name(event_tag_name)} ({event_color}) by <@{slack_user_id or 'app'}>",  # noqa: E501
                 logger=logger,
             )
         else:
@@ -173,7 +173,7 @@ def handle_event_tag_add(body: dict, client: WebClient, logger: Logger, context:
             post_bot_log(
                 client=client,
                 region_record=region_record,
-                text=f":heavy_plus_sign: Event tag created: {event_tag_name} ({event_color}) by <@{slack_user_id or 'app'}>",  # noqa: E501
+                text=f":heavy_plus_sign: Event tag created: {plain_name(event_tag_name)} ({event_color}) by <@{slack_user_id or 'app'}>",  # noqa: E501
                 logger=logger,
             )
 
@@ -235,7 +235,7 @@ def handle_event_tag_edit_delete(
         post_bot_log(
             client=client,
             region_record=region_record,
-            text=f":wastebasket: Event tag deleted: {deleted_tag_name} by <@{slack_user_id or 'app'}>",
+            text=f":wastebasket: Event tag deleted: {plain_name(deleted_tag_name)} by <@{slack_user_id or 'app'}>",
             logger=logger,
         )
 

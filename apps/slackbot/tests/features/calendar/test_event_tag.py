@@ -6,6 +6,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from application.event_tag import EventTagData
 from application.event_tag.service import EventTagService
 from features.calendar.event_tag import (
@@ -291,6 +293,38 @@ class EventTagHandlersTest(unittest.TestCase):
         mock_views.return_value.build_edit_tag_modal.assert_not_called()
         mock_modal.update_modal.assert_called_once()
         self.assertEqual(mock_modal.update_modal.call_args.kwargs["callback_id"], EDIT_DELETE_AO_CALLBACK_ID)
+
+
+@pytest.mark.parametrize("action", ["created", "edited", "deleted"])
+def test_the_log_message_shows_the_event_tag_as_plain_text(action):
+    with (
+        patch("features.calendar.event_tag.post_bot_log") as bot_log,
+        patch("features.calendar.event_tag._build_event_tag_service") as build_service,
+        patch("features.calendar.event_tag.EVENT_TAG_FORM") as form,
+    ):
+        service = build_service.return_value
+        service.get_org_event_tags.return_value = [_make_tag(id=42, name="<!channel> @here")]
+        form.get_selected_values.return_value = {
+            CALENDAR_ADD_EVENT_TAG_NEW: "<!channel> @here",
+            CALENDAR_ADD_EVENT_TAG_COLOR: "Red",
+        }
+        if action == "deleted":
+            body = {
+                "user": {"id": "U123"},
+                "actions": [{"action_id": f"{EVENT_TAG_EDIT_DELETE}_42", "selected_option": {"value": "Delete"}}],
+            }
+            handle_event_tag_edit_delete(body, MagicMock(), MagicMock(), {}, MagicMock())
+        else:
+            metadata = '{"edit_event_tag_id": 42}' if action == "edited" else "{}"
+            body = {"user": {"id": "U123"}, "view": {"private_metadata": metadata}}
+            handle_event_tag_add(body, MagicMock(), MagicMock(), {}, MagicMock())
+
+    assert f"Event tag {action}: &lt;!channel&gt; @\u2060here " in bot_log.call_args.kwargs["text"]
+    # The tag itself is saved with the name as typed.
+    if action == "created":
+        assert service.create_org_specific_tag.call_args.args[0] == "<!channel> @here"
+    elif action == "edited":
+        assert service.update_org_specific_tag.call_args.args[1] == "<!channel> @here"
 
 
 class EventTagCompositionTest(unittest.TestCase):
