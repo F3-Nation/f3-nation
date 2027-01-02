@@ -380,6 +380,29 @@ def get_user(
     return user
 
 
+def _cached_identity(team_id: str, slack_user_id: str) -> SlackUser | None:
+    """The cached identity, replaced first if its F3 account has changed.
+
+    An account merge moves the link and deletes the old account without telling
+    the running bot, so a cached link is checked before anything acts as it.
+    """
+    ensure_slack_users_loaded()
+    key = (team_id, slack_user_id)
+    cached: SlackUser | None = SLACK_USERS.get(key)
+    if not cached or not safe_get(cached, "user_id"):
+        return cached
+    current = DbManager.find_first_record(
+        SlackUser, filters=[SlackUser.slack_team_id == team_id, SlackUser.slack_id == slack_user_id]
+    )
+    if not current:
+        SLACK_USERS.pop(key, None)
+        return None
+    if current.user_id == cached.user_id:
+        return cached
+    SLACK_USERS[key] = current
+    return current
+
+
 def _resolve_user(
     slack_user_id: str, region_record: SlackSettings, client: WebClient, logger: Logger, require_link: bool
 ) -> SlackUser:
@@ -389,17 +412,14 @@ def _resolve_user(
     if not team_id:
         raise ValueError("Slack team ID is required")
     if not constants.is_production_deployment():
-        ensure_slack_users_loaded()
-        cached_user: SlackUser | None = SLACK_USERS.get((team_id, slack_user_id))
+        cached_user = _cached_identity(team_id, slack_user_id)
         if cached_user and safe_get(cached_user, "user_id"):
             return cached_user
         return create_user(
             {"id": slack_user_id}, region_record.org_id, team_id=team_id, keep_unlinked_on_api_error=not require_link
         )
 
-    ensure_slack_users_loaded()
-
-    user: SlackUser | None = SLACK_USERS.get((team_id, slack_user_id))
+    user = _cached_identity(team_id, slack_user_id)
     # An unlinked cached identity can be linked when a member email becomes available.
     if not user or not safe_get(user, "user_id"):
         try:

@@ -14,6 +14,7 @@ from sqlalchemy import event, inspect, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from features.positions import _user_id_to_slack_id_map
 from tests import postgres_fixture
 from utilities import helper_functions
 
@@ -724,6 +725,45 @@ def test_failed_link_is_not_cached_and_the_next_request_links_the_same_user(
     assert helper_functions.create_user(member, team_id="T_ROLLBACK").user_id == user.id
     with Session(isolated_postgres) as session:
         assert len(session.scalars(select(User)).all()) == 1
+
+
+@pytest.mark.parametrize("production", [True, False])
+def test_get_user_follows_a_link_moved_by_an_account_merge(isolated_postgres, monkeypatch, production):
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: production)
+    region = SimpleNamespace(org_id=None, team_id="T_MERGE")
+    client = SimpleNamespace(users_info=lambda **_kwargs: pytest.fail("a linked member needs no Slack lookup"))
+    with Session(isolated_postgres) as session:
+        old, kept = User(email="old@example.invalid"), User(email="kept@example.invalid")
+        session.add_all([old, kept])
+        session.flush()
+        old_id, kept_id = old.id, kept.id
+        # The kept account's own profile is stored first, so row order alone would pick the moved one.
+        for slack_id, user_id, email in [
+            ("U_CURRENT", kept_id, "kept@example.invalid"),
+            ("U_MERGE", old_id, "old@example.invalid"),
+        ]:
+            session.add(
+                SlackUser(
+                    slack_id=slack_id,
+                    slack_team_id="T_MERGE",
+                    user_id=user_id,
+                    user_name="Member",
+                    email=email,
+                    is_admin=False,
+                    is_owner=False,
+                    is_bot=False,
+                )
+            )
+            session.flush()
+        session.commit()
+    assert helper_functions.get_user("U_MERGE", region, client, None).user_id == old_id
+
+    with isolated_postgres.begin() as connection:
+        connection.execute(text("UPDATE slack_users SET user_id = :kept"), {"kept": kept_id})
+        connection.execute(text("DELETE FROM users WHERE id = :old"), {"old": old_id})
+
+    assert helper_functions.get_user("U_MERGE", region, client, None).user_id == kept_id
+    assert _user_id_to_slack_id_map("T_MERGE") == {kept_id: "U_CURRENT"}
 
 
 def test_nonproduction_same_slack_account_has_independent_workspace_links(isolated_postgres):

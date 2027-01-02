@@ -3,6 +3,8 @@ import json
 from logging import Logger
 from typing import List
 
+from f3_data_models.models import SlackUser, User
+from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
 from application.ao import AoData
@@ -12,7 +14,7 @@ from application.position.service import PositionService
 from infrastructure.api_client.ao_repository import get_api_ao_repository
 from infrastructure.api_client.position_repository import get_api_position_repository
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import SLACK_USERS, get_user, safe_convert, safe_get
+from utilities.helper_functions import get_user, safe_convert, safe_get
 from utilities.slack import actions, forms, orm
 
 # ---------------------------------------------------------------------------
@@ -134,11 +136,12 @@ class PositionViews:
 
 
 def _user_id_to_slack_id_map(team_id: str) -> dict:
-    from utilities.helper_functions import ensure_slack_users_loaded
-
-    ensure_slack_users_loaded()
-    # list() copies the view in one step; listener threads add and remove SLACK_USERS entries concurrently
-    return {su.user_id: su.slack_id for su in list(SLACK_USERS.values()) if su.slack_team_id == team_id}
+    # Read from the database, because an account merge can move a link that the bot has cached.
+    links = DbManager.find_join_records2(SlackUser, User, [SlackUser.slack_team_id == team_id])
+    # A merge can leave a member with a second, deactivated profile here. The one with the account's email
+    # goes last, so it is the one kept; the newest wins a tie.
+    links = sorted(links, key=lambda link: (link[0].email.strip().lower() == link[1].email.strip().lower(), link[0].id))
+    return {slack_user.user_id: slack_user.slack_id for slack_user, _ in links}
 
 
 # ---------------------------------------------------------------------------
