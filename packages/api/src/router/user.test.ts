@@ -1392,16 +1392,18 @@ describe("User Router", () => {
         .returning({ id: schema.users.id, email: schema.users.email });
       if (!otherUser) throw new Error("Failed to create test users");
 
-      const duplicateEmail = (typed: string) => ({
+      // The exact message: callers log it, so it must not hold the address
+      const duplicateEmail = {
         code: "BAD_REQUEST",
-        message: `A user with the email address "${typed}" already exists. Please use a different email address.`,
-      });
+        message:
+          "A user with this email address already exists. Please use a different email address.",
+      };
 
       try {
         // Adding a user with the email
         await expect(
           client.user.crupdate({ email, f3Name: "DuplicateTest", roles: [] }),
-        ).rejects.toMatchObject(duplicateEmail(email));
+        ).rejects.toMatchObject(duplicateEmail);
 
         // Changing another user's email to it, in any case
         await expect(
@@ -1410,7 +1412,7 @@ describe("User Router", () => {
             email: email.toUpperCase(),
             roles: [],
           }),
-        ).rejects.toMatchObject(duplicateEmail(email.toUpperCase()));
+        ).rejects.toMatchObject(duplicateEmail);
       } finally {
         await db
           .delete(schema.users)
