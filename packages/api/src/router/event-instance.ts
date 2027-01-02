@@ -526,7 +526,8 @@ export const eventInstanceRouter = {
       const inactiveOrgs = ctx.db
         .$with("inactive_orgs", { id: schema.orgs.id })
         .as(inactiveOrgAndDescendantIds());
-      const listDb = isAnonymous ? ctx.db.with(inactiveOrgs) : ctx.db;
+      // Read ctx.db per statement so each query uses the current pool.
+      const listDb = () => (isAnonymous ? ctx.db.with(inactiveOrgs) : ctx.db);
       const activeForList: typeof orgAndAncestorsAreActive = (orgId) =>
         sql`${orgId} NOT IN (SELECT ${inactiveOrgs.id} FROM ${inactiveOrgs})`;
 
@@ -602,7 +603,7 @@ export const eventInstanceRouter = {
         fngCount: schema.eventInstances.fngCount,
       };
 
-      const [instanceCount] = await listDb
+      const [instanceCount] = await listDb()
         .select({ count: count() })
         .from(schema.eventInstances)
         .leftJoin(
@@ -673,7 +674,7 @@ export const eventInstanceRouter = {
       // rows with equal sort keys can repeat or vanish between pages.
       sortedColumns.push(asc(schema.eventInstances.id));
 
-      const query = listDb
+      const query = listDb()
         .select(select)
         .from(schema.eventInstances)
         .leftJoin(

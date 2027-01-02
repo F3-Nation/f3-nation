@@ -786,6 +786,8 @@ describe("API-key access tiers", () => {
     }) => {
       const connection = globalThis.db;
       if (!connection) throw new Error("Test database was not initialized");
+      const bindPool = vi.spyOn(connection, "with");
+      onTestFinished(() => bindPool.mockRestore());
       const queries = vi.spyOn(connection.$client, "unsafe");
       onTestFinished(() => queries.mockRestore());
 
@@ -796,6 +798,15 @@ describe("API-key access tiers", () => {
         .filter((query) => /from\s+"event_instances"/i.test(query))
         .map((query) => query.match(/with\s+recursive/gi)?.length ?? 0);
       expect(walks).toEqual([1, 1]);
+
+      // Recovery can replace the pool while the count is in flight.
+      const countIndex = queries.mock.calls.findIndex(([query]) =>
+        /from\s+"event_instances"/i.test(query),
+      );
+      expect(bindPool).toHaveBeenCalledTimes(2);
+      expect(bindPool.mock.invocationCallOrder[1]).toBeGreaterThan(
+        queries.mock.invocationCallOrder[countIndex]!,
+      );
     });
 
     it.each(["anonymous", "member"] as const)(
