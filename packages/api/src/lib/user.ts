@@ -189,14 +189,9 @@ const buildUserSelect = ({
 
 // Helper to check if error is a duplicate email constraint violation
 export const isDuplicateEmailError = (error: unknown): boolean => {
+  const pgError = getPgError(error);
   return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: string }).code === "23505" &&
-    "constraint_name" in error &&
-    (error as { constraint_name?: string }).constraint_name ===
-      "users_email_key"
+    pgError?.code === "23505" && pgError.constraint_name === "users_email_key"
   );
 };
 

@@ -38,7 +38,15 @@ vi.mock("../logger", async (importOriginal) => ({
 }));
 
 import type { Session } from "@acme/auth";
-import { and, authSchema, betterAuthSchema, eq, schema, sql } from "@acme/db";
+import {
+  and,
+  authSchema,
+  betterAuthSchema,
+  eq,
+  inArray,
+  schema,
+  sql,
+} from "@acme/db";
 import { db } from "@acme/db/client";
 import type { UserRole } from "@acme/shared/app/enums";
 import { ERRORS } from "@acme/shared/app/errors";
@@ -1370,75 +1378,44 @@ describe("User Router", () => {
     });
 
     it("should prevent duplicate emails", async () => {
-      const dbInstance = db;
-
-      // Find or create F3 Nation org (must have name "F3 Nation")
-      let [f3Nation] = await dbInstance
-        .select({ id: schema.orgs.id })
-        .from(schema.orgs)
-        .where(
-          and(
-            eq(schema.orgs.orgType, "nation"),
-            eq(schema.orgs.name, "F3 Nation"),
-          ),
-        )
-        .limit(1);
-
-      if (!f3Nation) {
-        const [created] = await dbInstance
-          .insert(schema.orgs)
-          .values({
-            name: "F3 Nation",
-            orgType: "nation",
-            isActive: true,
-          })
-          .returning();
-        f3Nation = created;
-        if (created) createdF3NationIds.push(created.id);
-      }
-
-      if (!f3Nation) {
-        throw new Error("F3 Nation org not found");
-      }
-
-      const mockSession: Session = {
-        id: 1,
-        email: "admin@example.com",
-        user: {
-          id: "1",
-          email: "admin@example.com",
-          name: "Admin",
-          roles: [
-            { orgId: f3Nation.id, orgName: "F3 Nation", roleName: "admin" },
-          ],
-        },
-        roles: [
-          { orgId: f3Nation.id, orgName: "F3 Nation", roleName: "admin" },
-        ],
-        expires: new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString(),
-      };
-      await mockAuthWithSession(mockSession);
+      await mockAuthWithSession(await createNationAdminSession());
 
       const client = createTestClient();
 
-      // Get an existing user's email
-      const [existingUser] = await dbInstance
-        .select({ email: schema.users.email })
-        .from(schema.users)
-        .where(eq(schema.users.email, "test@example.com"))
-        .limit(1);
+      const email = `duplicate-${uniqueId()}@example.com`;
+      const [, otherUser] = await db
+        .insert(schema.users)
+        .values([
+          { email, f3Name: "DuplicateTest" },
+          { email: `other-${uniqueId()}@example.com`, f3Name: "OtherTest" },
+        ])
+        .returning({ id: schema.users.id, email: schema.users.email });
+      if (!otherUser) throw new Error("Failed to create test users");
 
-      if (!existingUser?.email) {
-        return; // Skip if no existing user
+      const duplicateEmail = (typed: string) => ({
+        code: "BAD_REQUEST",
+        message: `A user with the email address "${typed}" already exists. Please use a different email address.`,
+      });
+
+      try {
+        // Adding a user with the email
+        await expect(
+          client.user.crupdate({ email, f3Name: "DuplicateTest", roles: [] }),
+        ).rejects.toMatchObject(duplicateEmail(email));
+
+        // Changing another user's email to it, in any case
+        await expect(
+          client.user.crupdate({
+            id: otherUser.id,
+            email: email.toUpperCase(),
+            roles: [],
+          }),
+        ).rejects.toMatchObject(duplicateEmail(email.toUpperCase()));
+      } finally {
+        await db
+          .delete(schema.users)
+          .where(inArray(schema.users.email, [email, otherUser.email]));
       }
-
-      await expect(
-        client.user.crupdate({
-          email: existingUser.email,
-          f3Name: "DuplicateTest",
-          roles: [],
-        }),
-      ).rejects.toThrow("already exists");
     });
 
     it("should allow role changes that resend the unchanged profile when admin does not manage user's home region", async () => {
