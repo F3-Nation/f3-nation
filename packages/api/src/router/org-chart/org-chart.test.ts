@@ -161,20 +161,22 @@ describe("Org Chart Router", () => {
         ? await createOrg({ orgType: "ao", parentId: region.id })
         : null;
 
-      if (!region || !ao) {
-        return;
+      if (!sector || !area || !region || !ao) {
+        throw new Error("Failed to create org fixtures");
       }
 
       const location = await createLocation(region.id);
-      if (!location) {
-        return;
-      }
+      if (!location) throw new Error("Failed to create location fixture");
 
       await createEvent({ orgId: ao.id, locationId: location.id });
 
-      const regionWithoutLocation = area
-        ? await createOrg({ orgType: "region", parentId: area.id })
-        : null;
+      const regionWithoutLocation = await createOrg({
+        orgType: "region",
+        parentId: area.id,
+      });
+      if (!regionWithoutLocation) {
+        throw new Error("Failed to create region without a location");
+      }
 
       const client = createTestClient();
       const result = await client.orgChart.all();
@@ -186,17 +188,11 @@ describe("Org Chart Router", () => {
       const regionSummary = orgs.find((org) => org.orgId === region.id);
 
       expect(returnedOrgIds).toContain(region.id);
-      if (sector) {
-        expect(returnedOrgIds).not.toContain(sector.id);
-      }
-      if (area) {
-        expect(returnedOrgIds).not.toContain(area.id);
-      }
+      expect(returnedOrgIds).not.toContain(sector.id);
+      expect(returnedOrgIds).not.toContain(area.id);
       expect(returnedOrgIds).not.toContain(nation.id);
       expect(returnedOrgIds).not.toContain(ao.id);
-      if (regionWithoutLocation) {
-        expect(returnedOrgIds).not.toContain(regionWithoutLocation.id);
-      }
+      expect(returnedOrgIds).not.toContain(regionWithoutLocation.id);
 
       expect(regionSummary).toBeDefined();
       if (!regionSummary) {
@@ -226,21 +222,15 @@ describe("Org Chart Router", () => {
         ? await createOrg({ orgType: "region", parentId: area.id })
         : null;
 
-      if (!region) {
-        return;
-      }
+      if (!region) throw new Error("Failed to create region fixture");
 
       const aoOne = await createOrg({ orgType: "ao", parentId: region.id });
       const aoTwo = await createOrg({ orgType: "ao", parentId: region.id });
 
-      if (!aoOne || !aoTwo) {
-        return;
-      }
+      if (!aoOne || !aoTwo) throw new Error("Failed to create AO fixtures");
 
       const location = await createLocation(region.id);
-      if (!location) {
-        return;
-      }
+      if (!location) throw new Error("Failed to create location fixture");
 
       await createEvent({ orgId: aoOne.id, locationId: location.id });
       await createEvent({ orgId: aoTwo.id, locationId: location.id });
@@ -253,19 +243,20 @@ describe("Org Chart Router", () => {
       const regionSummary = orgs.find((org) => org.orgId === region.id);
 
       expect(regionSummary).toBeDefined();
-      if (regionSummary) {
-        const locationSummary = regionSummary.activeLocations.find(
-          (activeLocation) =>
-            activeLocation.latitude === 35.5 &&
-            activeLocation.longitude === -80.5,
-        );
-
-        expect(locationSummary).toBeDefined();
-        if (!locationSummary) {
-          throw new Error("Expected location summary to be defined");
-        }
-        expect(locationSummary.aoCount).toBe(2);
+      if (!regionSummary) {
+        throw new Error("Expected region summary to be defined");
       }
+      const locationSummary = regionSummary.activeLocations.find(
+        (activeLocation) =>
+          activeLocation.latitude === 35.5 &&
+          activeLocation.longitude === -80.5,
+      );
+
+      expect(locationSummary).toBeDefined();
+      if (!locationSummary) {
+        throw new Error("Expected location summary to be defined");
+      }
+      expect(locationSummary.aoCount).toBe(2);
     });
   });
 
