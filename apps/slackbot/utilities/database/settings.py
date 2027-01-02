@@ -2,10 +2,47 @@ import hashlib
 import os
 from contextlib import contextmanager
 
-from f3_data_models.models import Org, Org_Type, Org_x_SlackSpace, SlackSpace
+from f3_data_models.models import (
+    Org,
+    Org_Type,
+    Org_x_SlackSpace,
+    Role,
+    Role_x_User_x_Org,
+    SlackSpace,
+    SlackUser,
+    User,
+    User_Status,
+)
 from f3_data_models.utils import session_scope
-from sqlalchemy import cast, func, select
+from sqlalchemy import and_, cast, false, func, select
 from sqlalchemy.dialects.postgresql import JSONB
+
+
+def workspace_admin_scope(actor: str | None, team_id: str, org_id: int | None):
+    """Check the form's region against the live workspace binding and role in the read or update itself."""
+    if not actor or type(org_id) is not int or org_id <= 0:
+        return false()
+    admin = (
+        select(1)
+        .select_from(Org_x_SlackSpace)
+        .join(Org, Org.id == Org_x_SlackSpace.org_id)
+        .join(Role_x_User_x_Org, Role_x_User_x_Org.org_id == Org.id)
+        .join(Role, Role.id == Role_x_User_x_Org.role_id)
+        .join(User, User.id == Role_x_User_x_Org.user_id)
+        .join(SlackUser, SlackUser.user_id == User.id)
+        .where(
+            Org_x_SlackSpace.slack_space_id == SlackSpace.id,
+            Org.id == org_id,
+            Org.org_type == Org_Type.region,
+            Org.is_active,
+            Role.name == "admin",
+            User.status == User_Status.active,
+            SlackUser.slack_team_id == team_id,
+            SlackUser.slack_id == actor,
+        )
+        .exists()
+    )
+    return and_(SlackSpace.settings.contains({"team_id": team_id, "org_id": org_id}), admin)
 
 
 def settings_patch(record, keys):
