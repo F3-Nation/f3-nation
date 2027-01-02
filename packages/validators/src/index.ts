@@ -22,9 +22,33 @@ export const UserSelectSchema = createSelectSchema(users, {
   created: z.string(),
   updated: z.string(),
 }).omit({ isEmailVerified: true });
+// Accepts Postgres's timestamp text (`2026-01-02 03:04:05.678901`), so a
+// caller can send back what the API returned, ISO 8601 and a bare date.
+// The captured date's calendar validity is checked separately.
+const TIMESTAMP_PATTERN =
+  /^(\d{4}-\d{2}-\d{2})(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:0\d|1[0-5])(?::?[0-5]\d)?)?)?$/;
+
+const isTimestamp = (value: string) => {
+  const date = TIMESTAMP_PATTERN.exec(value)?.[1];
+  // Zod accepts year 0000, which Postgres rejects as out of range.
+  return (
+    date !== undefined &&
+    !date.startsWith("0000-") &&
+    z.iso.date().safeParse(date).success
+  );
+};
+
+// A `refine` rather than a format, so the value stays a plain string in the
+// API docs.
+const timestampInput = () =>
+  z
+    .string()
+    .refine(isTimestamp, { error: "Must be a valid date or timestamp" })
+    .optional();
+
 export const UserInsertSchema = createInsertSchema(users, {
-  created: z.string().optional(),
-  updated: z.string().optional(),
+  created: timestampInput(),
+  updated: timestampInput(),
 }).omit({ isEmailVerified: true });
 
 export type UserSelectType = z.infer<typeof UserSelectSchema>;
