@@ -26,18 +26,28 @@ type Data = Awaited<ReturnType<typeof loadComparison>>;
 export function OrganizationProgress(props: ComparisonProps) {
   const { scope, comparison, loadStandings } = props;
   const needsAos = comparison.group === "ao";
-  const [data, setData] = useState<Data>();
+  const [answer, setAnswer] = useState<{ needsAos: boolean; data: Data }>();
+  const data = answer?.needsAos === needsAos ? answer.data : undefined;
   const [status, setStatus] = useState<
     "loading" | "ready" | "missing" | "failed" | "rejected"
   >("loading");
-  const [attempt, reload] = useState(0);
+  const [request, setRequest] = useState({ needsAos, attempt: 0 });
+  if (request.needsAos !== needsAos) {
+    setRequest({ needsAos, attempt: 0 });
+    setStatus("loading");
+  }
   useEffect(() => {
     const controller = new AbortController();
-    void loadStandings(scope, needsAos, controller.signal, attempt > 0).then(
+    void loadStandings(
+      scope,
+      needsAos,
+      controller.signal,
+      request.attempt > 0,
+    ).then(
       (result) => {
         if (controller.signal.aborted) return;
 
-        setData(result);
+        setAnswer({ needsAos, data: result });
         setStatus("ready");
       },
       (error: unknown) => {
@@ -54,17 +64,23 @@ export function OrganizationProgress(props: ComparisonProps) {
       },
     );
     return () => controller.abort();
-  }, [scope, needsAos, attempt, loadStandings]);
+  }, [scope, needsAos, request, loadStandings]);
   function refresh() {
     setStatus("loading");
-    reload(attempt + 1);
+    setRequest({ needsAos, attempt: request.attempt + 1 });
   }
   if (status === "missing")
     return <p role="alert">Organization not found or not public.</p>;
 
   return (
     <>
-      {data && <Standings {...props} data={data} />}
+      {(answer !== undefined || scope === null) && (
+        <Standings
+          {...props}
+          data={data}
+          type={answer?.data.selected?.orgType ?? "nation"}
+        />
+      )}
       {status === "rejected" ? (
         <p role="alert">
           The API rejected this comparison, so trying again won’t help.
@@ -95,13 +111,13 @@ export function OrganizationProgress(props: ComparisonProps) {
 
 function Standings({
   data,
+  type,
   scope,
   comparison,
   threshold,
   onCompare,
   onPick,
-}: ComparisonProps & { data: Data }) {
-  const type = data.selected?.orgType ?? "nation";
+}: ComparisonProps & { data?: Data; type: OrgOption["orgType"] }) {
   const options = levels.slice(
     type === "nation" ? 0 : levels.indexOf(type) + 1,
   );
@@ -110,61 +126,61 @@ function Standings({
   const campaign = threshold === "2026-01-01";
   const december = campaign && comparison.december;
   const cutoff = december ? "2026-12-15" : threshold;
-  const { rows, total, qualifying, skipped, breadcrumbs } = compareOrgs(
-    data.orgs,
-    scope,
-    level,
-    cutoff,
-  );
+  const result = data && compareOrgs(data.orgs, scope, level, cutoff);
   const record = level === "ao" ? "AO" : "region";
   return (
     <div className="mt-4 space-y-4 text-sm tabular-nums">
-      <nav
-        aria-label="Organization path"
-        className="flex flex-wrap gap-2 font-semibold"
-      >
-        {scope === null ? (
-          "F3 Nation"
-        ) : (
-          <button
-            className="text-[#c8102e] hover:underline"
-            onClick={() => onPick(null)}
+      {result && (
+        <>
+          <nav
+            aria-label="Organization path"
+            className="flex flex-wrap gap-2 font-semibold"
           >
-            F3 Nation
-          </button>
-        )}
-        {breadcrumbs.map((o) => (
-          <span key={o.id}>
-            {" "}
-            /{" "}
-            {o.id === scope ? (
-              o.name
+            {scope === null ? (
+              "F3 Nation"
             ) : (
               <button
                 className="text-[#c8102e] hover:underline"
-                onClick={() => onPick(o)}
+                onClick={() => onPick(null)}
               >
-                {o.name}
+                F3 Nation
               </button>
             )}
-          </span>
-        ))}
-      </nav>
-      <div className="flex flex-wrap items-center gap-4 border-y py-4">
-        <strong className="text-4xl font-extrabold">
-          {completion(qualifying, total)}
-        </strong>
-        <div>
-          <p className="font-bold">
-            {qualifying} of {total} {record}{" "}
-            {total === 1 ? "record meets" : "records meet"} the cutoff
-          </p>
-          <p>
-            {formatReviewDate(cutoff)} or later · {total - qualifying} below
-            cutoff
-          </p>
-        </div>
-      </div>
+            {result.breadcrumbs.map((o) => (
+              <span key={o.id}>
+                {" "}
+                /{" "}
+                {o.id === scope ? (
+                  o.name
+                ) : (
+                  <button
+                    className="text-[#c8102e] hover:underline"
+                    onClick={() => onPick(o)}
+                  >
+                    {o.name}
+                  </button>
+                )}
+              </span>
+            ))}
+          </nav>
+          <div className="flex flex-wrap items-center gap-4 border-y py-4">
+            <strong className="text-4xl font-extrabold">
+              {completion(result.qualifying, result.total)}
+            </strong>
+            <div>
+              <p className="font-bold">
+                {result.qualifying} of {result.total} {record}{" "}
+                {result.total === 1 ? "record meets" : "records meet"} the
+                cutoff
+              </p>
+              <p>
+                {formatReviewDate(cutoff)} or later ·{" "}
+                {result.total - result.qualifying} below cutoff
+              </p>
+            </div>
+          </div>
+        </>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         {type !== "ao" && (
           <label>
@@ -202,49 +218,57 @@ function Standings({
           </select>
         )}
       </div>
-      {skipped.total > 0 && (
-        <p>
-          {skipped.qualifying} of {skipped.total} region records outside this
-          level meet the cutoff. They are included in the overall total.
-        </p>
-      )}
-      {type === "ao" && data.selected ? (
-        <div className="space-y-2">
-          <h3 className="font-bold">{data.selected.name} · AO record</h3>
-          <p>
-            Last reviewed: {formatReviewDate(data.selected.lastAnnualReview)} ·{" "}
-            {qualifying ? "Meets cutoff" : "Below cutoff"}
-          </p>
-          <h3 className="mt-4 font-bold">Active public workouts</h3>
-          <p>
-            Workouts and locations are for reference only. Region-owned
-            locations do not count as AO reviews.
-          </p>
-          {data.workouts === null ? (
-            <p role="status">Workouts could not be loaded.</p>
-          ) : data.workouts?.length ? (
-            <ul className="divide-y">
-              {data.workouts.map((w) => (
-                <li
-                  key={w.id}
-                  className="flex flex-wrap justify-between gap-2 py-3"
-                >
-                  <strong>{w.name}</strong>
-                  <span>
-                    {w.dayOfWeek} {w.startTime?.replace(/^(..)(..)$/, "$1:$2")}
-                  </span>
-                  <span>{w.locationName ?? "No location listed"}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>No active public workouts.</p>
+      {result && (
+        <>
+          {result.skipped.total > 0 && (
+            <p>
+              {result.skipped.qualifying} of {result.skipped.total} region
+              records outside this level meet the cutoff. They are included in
+              the overall total.
+            </p>
           )}
-        </div>
-      ) : (
-        <GroupList key={level} rows={rows} onPick={onPick} />
+          {type === "ao" && data.selected ? (
+            <div className="space-y-2">
+              <h3 className="font-bold">{data.selected.name} · AO record</h3>
+              <p>
+                Last reviewed:{" "}
+                {formatReviewDate(data.selected.lastAnnualReview)} ·{" "}
+                {result.qualifying ? "Meets cutoff" : "Below cutoff"}
+              </p>
+              <h3 className="mt-4 font-bold">Active public workouts</h3>
+              <p>
+                Workouts and locations are for reference only. Region-owned
+                locations do not count as AO reviews.
+              </p>
+              {data.workouts === null ? (
+                <p role="status">Workouts could not be loaded.</p>
+              ) : data.workouts?.length ? (
+                <ul className="divide-y">
+                  {data.workouts.map((w) => (
+                    <li
+                      key={w.id}
+                      className="flex flex-wrap justify-between gap-2 py-3"
+                    >
+                      <strong>{w.name}</strong>
+                      <span>
+                        {w.dayOfWeek?.replace(/^./, (letter) =>
+                          letter.toUpperCase(),
+                        )}{" "}
+                        {w.startTime?.replace(/^(..)(..)$/, "$1:$2")}
+                      </span>
+                      <span>{w.locationName ?? "No location listed"}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>No active public workouts.</p>
+              )}
+            </div>
+          ) : (
+            <GroupList key={level} rows={result.rows} onPick={onPick} />
+          )}
+        </>
       )}
-
       <p className="text-xs text-neutral-600">
         Creation can set the review date. Meeting the cutoff does not mean every
         listing was checked.{" "}

@@ -1572,7 +1572,7 @@ it("shows workouts without locations without counting them", async () => {
   });
   render(<LastReviewedPage />);
   expect(await screen.findByText("No location listed")).toBeTruthy();
-  expect(screen.getByText("monday 05:30")).toBeTruthy();
+  expect(screen.getByText("Monday 05:30")).toBeTruthy();
   expect(screen.getByText("0 of 1 AO record meets the cutoff")).toBeTruthy();
 });
 
@@ -1728,4 +1728,65 @@ it("discards a late successful hierarchy rather than reusing it after cancellati
     await screen.findByText("No active organizations at this level."),
   ).toBeTruthy();
   expect(orgSearch).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the focused grouping and cutoff usable during a failed AO switch", async () => {
+  setUrl("?view=org");
+  const aos = deferred<number>();
+  mockApi({
+    orgSearch: (url) =>
+      url.searchParams.get("orgTypes") === "ao" ? aos.promise : hierarchyPage,
+  });
+  render(<LastReviewedPage />);
+  await screen.findByText("1 of 2 region records meet the cutoff");
+  const group = screen.getByLabelText("Group by");
+  const cutoff = screen.getByLabelText("Review cutoff");
+  group.focus();
+  choose("Group by", "ao");
+  expect(document.activeElement).toBe(group);
+  expect(screen.getByText("Loading organizations…")).toBeTruthy();
+  expect(screen.queryByText(/records meet the cutoff/)).toBeNull();
+  expect(screen.queryByLabelText("Organization standings")).toBeNull();
+  aos.resolve(500);
+  await screen.findByText("Retry");
+  expect(document.activeElement).toBe(group);
+  expect(screen.getByLabelText("Review cutoff")).toBe(cutoff);
+  expect(screen.queryByText(/records meet the cutoff/)).toBeNull();
+  expect(screen.queryByLabelText("Organization standings")).toBeNull();
+  choose("Review cutoff", "dec");
+  choose("Group by", "region");
+  expect(
+    await screen.findByText("0 of 2 region records meet the cutoff"),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(group);
+  expect(screen.queryByText("Retry")).toBeNull();
+});
+
+it("never shows AO figures under a region grouping when switching back", async () => {
+  setUrl("?view=org&group=ao");
+  const ao = {
+    id: 7,
+    name: "Track",
+    parentId: 4,
+    orgType: "ao",
+    lastAnnualReview: null,
+  };
+  mockApi({
+    orgSearch: (url) =>
+      url.searchParams.get("orgTypes") === "ao"
+        ? { orgs: [ao], total: 1 }
+        : hierarchyPage,
+  });
+  render(<LastReviewedPage />);
+  await screen.findByText("0 of 1 AO record meets the cutoff");
+  const group = screen.getByLabelText("Group by");
+  group.focus();
+  choose("Group by", "region");
+  expect(document.activeElement).toBe(group);
+  expect(screen.queryByText(/record meets the cutoff/)).toBeNull();
+  expect(screen.queryByText(/records meet the cutoff/)).toBeNull();
+  expect(
+    await screen.findByText("1 of 2 region records meet the cutoff"),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(group);
 });

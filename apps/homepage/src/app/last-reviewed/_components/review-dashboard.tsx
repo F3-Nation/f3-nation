@@ -448,7 +448,6 @@ export function ReviewDashboard({
         ) : comparison && reference ? (
           <OrganizationProgress
             loadStandings={loadStandings}
-            key={String(comparison.group === "ao")}
             scope={orgId}
             comparison={comparison}
             threshold={reference.thresholdDate}
