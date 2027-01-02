@@ -1074,6 +1074,7 @@ describe("Attendance Router", () => {
         expect(rejectionMessages(results)).toEqual([]);
         expect(rows).toHaveLength(1);
         expect(row?.attendanceType).toBe("pax");
+        expect(results).toHaveLength(2);
         expect(
           results.every(
             (result) =>

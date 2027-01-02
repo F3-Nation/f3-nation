@@ -286,27 +286,35 @@ describe("Location Router", () => {
     });
 
     it("should paginate results correctly", async () => {
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create test region");
+      const prefix = `Pagination ${uniqueId()}`;
+      const locations = await db
+        .insert(schema.locations)
+        .values(
+          Array.from({ length: 3 }, (_, index) => ({
+            name: `${prefix} ${index}`,
+            orgId: region.id,
+            isActive: true,
+            latitude: 35.5,
+            longitude: -80.5,
+          })),
+        )
+        .returning({ id: schema.locations.id });
+      createdLocationIds.push(...locations.map((location) => location.id));
+
       const client = createTestClient();
-      const page1 = await client.location.all({
-        pageIndex: 0,
-        pageSize: 2,
-      });
+      const page = (pageIndex: number) =>
+        client.location.all({ searchTerm: prefix, pageIndex, pageSize: 2 });
+      const page1 = await page(0);
+      const page2 = await page(1);
 
-      const page2 = await client.location.all({
-        pageIndex: 1,
-        pageSize: 2,
-      });
-
-      expect(page1.locations.length).toBeLessThanOrEqual(2);
-      expect(page2.locations.length).toBeLessThanOrEqual(2);
-
-      // Results should be different when both pages are populated
-      expect(
-        page1.totalCount <= 2 ||
-          page1.locations.length === 0 ||
-          page2.locations.length === 0 ||
-          page1.locations[0]?.id !== page2.locations[0]?.id,
-      ).toBe(true);
+      expect(page1.totalCount).toBe(3);
+      expect(page1.locations).toHaveLength(2);
+      expect(page2.locations).toHaveLength(1);
+      expect(page1.locations.map((location) => location.id)).not.toContain(
+        page2.locations[0]?.id,
+      );
     });
 
     it("should filter by status", async () => {
