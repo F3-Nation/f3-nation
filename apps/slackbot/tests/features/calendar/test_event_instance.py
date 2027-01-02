@@ -837,6 +837,42 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
     @patch("features.calendar.event_instance._build_event_type_service")
     @patch("features.calendar.event_instance._build_location_service")
     @patch("features.calendar.event_instance._build_ao_service")
+    def test_event_time_pickers(self, mock_build_ao, mock_build_location, mock_build_event_type, mock_build_event_tag):
+        mock_build_ao.return_value.get_region_aos.return_value = [SimpleNamespace(id=10, name="Alpha")]
+        mock_build_location.return_value.get_org_locations.return_value = [SimpleNamespace(id=20, name="Park")]
+        mock_build_event_type.return_value.get_all_event_types_for_org.return_value = [
+            SimpleNamespace(id=5, name="Bootcamp")
+        ]
+        mock_build_event_tag.return_value.get_all_tags_for_org.return_value = []
+        client = MagicMock()
+        for start, end, expected_start, expected_end in [
+            ("2400", "0515", None, "05:15"),
+            ("0515", "515\u202fAM", "05:15", None),
+            ("515\u202fAM", "2400", None, None),
+        ]:
+            build_event_instance_add_form(
+                {"trigger_id": "T"},
+                client,
+                MagicMock(),
+                {},
+                self._region_record(),
+                edit_event_instance=_make_instance(start_time=start, end_time=end),
+            )
+            blocks = client.views_push.call_args.kwargs["view"]["blocks"]
+            pickers = {b["block_id"]: b["element"] for b in blocks if "element" in b}
+            for field, expected in [
+                (CALENDAR_ADD_EVENT_INSTANCE_START_TIME, expected_start),
+                (CALENDAR_ADD_EVENT_INSTANCE_END_TIME, expected_end),
+            ]:
+                if expected is None:
+                    self.assertNotIn("initial_time", pickers[field])
+                else:
+                    self.assertEqual(pickers[field]["initial_time"], expected)
+
+    @patch("features.calendar.event_instance._build_event_tag_service")
+    @patch("features.calendar.event_instance._build_event_type_service")
+    @patch("features.calendar.event_instance._build_location_service")
+    @patch("features.calendar.event_instance._build_ao_service")
     def test_existing_event_form_can_clear_location(
         self, mock_build_ao, mock_build_location, mock_build_event_type, mock_build_event_tag
     ):

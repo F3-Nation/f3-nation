@@ -219,6 +219,24 @@ class PreblastViewsTest(unittest.TestCase):
         self.assertIn(actions.EVENT_PREBLAST_TITLE, block_ids)
         self.assertIn(actions.EVENT_PREBLAST_START_TIME, block_ids)
 
+    def test_preblast_picker_only_preselects_valid_clock_times(self):
+        for raw, expected in [
+            ("515\u202fAM", None),
+            ("2400", None),
+            ("1260", None),
+            (None, None),
+            ("", None),
+            ("0000", "00:00"),
+            ("0515", "05:15"),
+            ("1930", "19:30"),
+            ("2359", "23:59"),
+        ]:
+            with self.subTest(start_time=raw):
+                result = self._build_form(_event(start_time=raw))
+                blocks = [block.to_dict() for block in result.blocks]
+                picker = next(b for b in blocks if b["block_id"] == actions.EVENT_PREBLAST_START_TIME)
+                self.assertEqual(picker["element"].get("initial_time"), expected)
+
     def test_build_preblast_form_channel_selector_shown_when_eligible(self):
         event = _event(series_id=None)
         with patch.object(self.service, "is_channel_selector_eligible", return_value=True) as mock_eligible:
