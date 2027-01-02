@@ -21,11 +21,88 @@ TEXT_VALUES = {
     actions.REGION_DESCRIPTION: "Synthetic description",
     actions.REGION_WEBSITE: "https://example.test/region",
     actions.REGION_EMAIL: "region@example.test",
-    actions.REGION_TWITTER: "@synthetic",
-    actions.REGION_FACEBOOK: "synthetic page",
-    actions.REGION_INSTAGRAM: "synthetic.ig",
+    actions.REGION_TWITTER: "https://x.com/synthetic",
+    actions.REGION_FACEBOOK: "https://www.facebook.com/synthetic",
+    actions.REGION_INSTAGRAM: "https://www.instagram.com/synthetic.ig",
     actions.REGION_DEFAULT_PV_FILTERS: "https://pax-vault.f3nation.com/stats/region/7?year=2026",
 }
+SOCIAL_GUIDANCE = {
+    actions.REGION_TWITTER: (
+        "Region Twitter",
+        "Please enter a valid X/Twitter URL (e.g. https://x.com/f3nation)",
+    ),
+    actions.REGION_FACEBOOK: (
+        "Region Facebook",
+        "Please enter a valid Facebook URL (e.g. https://www.facebook.com/f3nation)",
+    ),
+    actions.REGION_INSTAGRAM: (
+        "Region Instagram",
+        "Please enter a valid Instagram URL (e.g. https://www.instagram.com/f3nation)",
+    ),
+}
+VALID_SOCIAL_URLS = [
+    (actions.REGION_TWITTER, "twitter", "https://twitter.com/f3nation"),
+    (actions.REGION_TWITTER, "twitter", "https://www.twitter.com/f3nation"),
+    (actions.REGION_TWITTER, "twitter", "https://x.com/f3nation"),
+    (actions.REGION_TWITTER, "twitter", "https://www.x.com/f3nation"),
+    (actions.REGION_TWITTER, "twitter", "http://x.com/f3nation"),
+    (actions.REGION_TWITTER, "twitter", "https://WWW.X.COM/f3nation"),
+    (actions.REGION_TWITTER, "twitter", "https://twitter.com"),
+    (actions.REGION_TWITTER, "twitter", "https://x.com/"),
+    (actions.REGION_TWITTER, "twitter", "https://x.com/foo/../f3nation"),
+    (actions.REGION_FACEBOOK, "facebook", "https://facebook.com/f3nation"),
+    (actions.REGION_FACEBOOK, "facebook", "https://www.facebook.com/f3nation"),
+    (actions.REGION_FACEBOOK, "facebook", "https://m.facebook.com/f3nation"),
+    (actions.REGION_FACEBOOK, "facebook", "http://facebook.com/f3nation"),
+    (actions.REGION_FACEBOOK, "facebook", "https://facebook.com/profile.php?id=12345"),
+    (actions.REGION_FACEBOOK, "facebook", "https://facebook.com"),
+    (actions.REGION_FACEBOOK, "facebook", "https://www.facebook.com/"),
+    (actions.REGION_FACEBOOK, "facebook", "https://m.facebook.com/"),
+    (actions.REGION_INSTAGRAM, "instagram", "https://instagram.com/f3nation"),
+    (actions.REGION_INSTAGRAM, "instagram", "https://www.instagram.com/f3nation"),
+    (actions.REGION_INSTAGRAM, "instagram", "http://instagram.com/f3nation"),
+    (actions.REGION_INSTAGRAM, "instagram", "https://instagram.com"),
+    (actions.REGION_INSTAGRAM, "instagram", "https://www.instagram.com/"),
+]
+INVALID_SOCIAL_URLS = [
+    (actions.REGION_TWITTER, "@f3region"),
+    (actions.REGION_TWITTER, "f3region"),
+    (actions.REGION_TWITTER, "twitter.com/f3region"),
+    (actions.REGION_TWITTER, "ftp://twitter.com/f3region"),
+    (actions.REGION_TWITTER, "HTTPS://x.com/f3region"),
+    (actions.REGION_TWITTER, "https://example.com/f3region"),
+    (actions.REGION_TWITTER, "https://nottwitter.com/f3region"),
+    (actions.REGION_TWITTER, "https://notx.com/f3region"),
+    (actions.REGION_TWITTER, "https://instagram.com/f3region"),
+    (actions.REGION_TWITTER, "https://twitter.com/intent/tweet?text=hello"),
+    (actions.REGION_TWITTER, "https://x.com/user/status/12345"),
+    (actions.REGION_TWITTER, "https://twitter.com/user/status/12345"),
+    (actions.REGION_TWITTER, "https://x.com/foo/../status/12345"),
+    (actions.REGION_TWITTER, "https://x"),
+    (actions.REGION_TWITTER, "https://twitter"),
+    (actions.REGION_FACEBOOK, "@f3region"),
+    (actions.REGION_FACEBOOK, "facebook.com/f3region"),
+    (actions.REGION_FACEBOOK, "https://example.com/f3region"),
+    (actions.REGION_FACEBOOK, "https://notfacebook.com/f3region"),
+    (actions.REGION_FACEBOOK, "https://x.com/f3region"),
+    (actions.REGION_FACEBOOK, "https://facebook.com/sharer/sharer.php?u=https://example.com"),
+    (actions.REGION_FACEBOOK, "https://facebook.com/share?url=https://x.com"),
+    (actions.REGION_FACEBOOK, "https://www.facebook.com/share/17edENZtXt/"),
+    (actions.REGION_FACEBOOK, "https://facebook"),
+    (actions.REGION_FACEBOOK, "https://www.facebook"),
+    (actions.REGION_INSTAGRAM, "@f3region"),
+    (actions.REGION_INSTAGRAM, "instagram.com/f3region"),
+    (actions.REGION_INSTAGRAM, "https://example.com/f3region"),
+    (actions.REGION_INSTAGRAM, "https://notinstagram.com/f3region"),
+    (actions.REGION_INSTAGRAM, "https://facebook.com/f3region"),
+    (actions.REGION_INSTAGRAM, "https://instagram.com/reel/abc123"),
+    (actions.REGION_INSTAGRAM, "https://www.instagram.com/reel/abc123"),
+    (actions.REGION_INSTAGRAM, "https://instagram.com/p/abc123"),
+    (actions.REGION_INSTAGRAM, "https://instagram.com/explore"),
+    (actions.REGION_INSTAGRAM, "https://instagram.com/stories/user/123"),
+    (actions.REGION_INSTAGRAM, "https://instagram"),
+    (actions.REGION_INSTAGRAM, "https://www.instagram"),
+]
 
 
 class RegionForm:
@@ -103,9 +180,9 @@ def test_saves_everything_in_one_call_as_the_submitting_member(form):
             "description": "Synthetic description",
             "website": "https://example.test/region",
             "email": "region@example.test",
-            "twitter": "@synthetic",
-            "facebook": "synthetic page",
-            "instagram": "synthetic.ig",
+            "twitter": "https://x.com/synthetic",
+            "facebook": "https://www.facebook.com/synthetic",
+            "instagram": "https://www.instagram.com/synthetic.ig",
             "meta": {"region_default_pv_filters": "year=2026"},
             "admins": {"managedUserIds": [41, 42, 43, 44], "adminUserIds": [41, 42, 43]},
         },
@@ -121,6 +198,86 @@ def test_blank_or_malformed_contact_fields_are_cleared(form, website, email):
     form.submit({actions.REGION_WEBSITE: website, actions.REGION_EMAIL: email, actions.REGION_TWITTER: None})
     saved = form.saved()
     assert (saved["website"], saved["email"], saved["twitter"]) == (None, None, None)
+
+
+@pytest.mark.parametrize(("action", "field", "url"), VALID_SOCIAL_URLS)
+def test_valid_social_urls_are_saved(form, action, field, url):
+    form.submit({action: url})
+    assert form.saved()[field] == url
+    form.send_error.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("action", "field", "value", "expected"),
+    [
+        (actions.REGION_TWITTER, "twitter", "  https://x.com/f3nation\n", "https://x.com/f3nation"),
+        (actions.REGION_FACEBOOK, "facebook", "\thttps://facebook.com/f3nation ", "https://facebook.com/f3nation"),
+        (actions.REGION_INSTAGRAM, "instagram", " https://instagram.com/f3nation ", "https://instagram.com/f3nation"),
+    ],
+)
+def test_surrounding_spaces_are_trimmed_from_social_urls(form, action, field, value, expected):
+    form.submit({action: value})
+    assert form.saved()[field] == expected
+    form.send_error.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("action", "field"),
+    [
+        (actions.REGION_TWITTER, "twitter"),
+        (actions.REGION_FACEBOOK, "facebook"),
+        (actions.REGION_INSTAGRAM, "instagram"),
+    ],
+)
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_blank_social_fields_are_cleared(form, action, field, value):
+    form.submit({action: value})
+    assert form.saved()[field] is None
+    form.send_error.assert_not_called()
+
+
+@pytest.mark.parametrize(("action", "value"), INVALID_SOCIAL_URLS)
+def test_invalid_social_url_is_rejected_before_upload_or_save(form, action, value):
+    form.submit({action: value}, logo=True)
+    form.upload.assert_not_called()
+    form.api.patch.assert_not_called()
+    label, guidance = SOCIAL_GUIDANCE[action]
+    assert form.shown_error() == (
+        f"Your changes weren't saved: {label} isn't valid. {guidance}. Leave a field blank to clear it."
+    )
+
+
+def test_a_legacy_social_handle_must_be_replaced_or_cleared(form):
+    form.submit(
+        {
+            actions.REGION_NAME: "Renamed Region",
+            actions.REGION_TWITTER: " @oldregion ",
+        }
+    )
+    form.upload.assert_not_called()
+    form.api.patch.assert_not_called()
+    assert form.shown_error() == (
+        "Your changes weren't saved: Region Twitter isn't valid. "
+        "Please enter a valid X/Twitter URL (e.g. https://x.com/f3nation). Leave a field blank to clear it."
+    )
+
+
+def test_every_invalid_social_field_is_named(form):
+    form.submit(
+        {
+            actions.REGION_TWITTER: "@synthetic",
+            actions.REGION_FACEBOOK: "synthetic page",
+            actions.REGION_INSTAGRAM: "synthetic.ig",
+        }
+    )
+    form.api.patch.assert_not_called()
+    assert form.shown_error() == (
+        "Your changes weren't saved: "
+        "Region Twitter isn't valid. Please enter a valid X/Twitter URL (e.g. https://x.com/f3nation). "
+        "Region Facebook isn't valid. Please enter a valid Facebook URL (e.g. https://www.facebook.com/f3nation). "
+        "Region Instagram isn't valid. Please enter a valid Instagram URL (e.g. https://www.instagram.com/f3nation). "
+        "Leave a field blank to clear it."
+    )
 
 
 @pytest.mark.parametrize(
