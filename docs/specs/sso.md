@@ -28,6 +28,7 @@ from Better Auth's defaults, and why, are listed under
     [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts),
     mapped to Better Auth's model names by `betterAuthSchema` in
     [`packages/db/src/index.ts`](../../packages/db/src/index.ts).
+  - Client library: [`packages/sso`](../../packages/sso) (`@f3nation/sso`).
   - Tests: [`apps/auth/__tests__/lib/provider.test.ts`](../../apps/auth/__tests__/lib/provider.test.ts).
 
 ### Provider
@@ -117,6 +118,41 @@ the one already on the row.
 - Redirect URIs and post-logout redirect URIs match exactly, as registered.
   Only `http://localhost` URIs are accepted over plain HTTP, and only outside
   production.
+
+### Client library
+
+[`@f3nation/sso`](../../packages/sso/README.md) is the relying-party side of
+this contract, for any JavaScript server; the Next.js helpers build on it.
+
+- Every endpoint, including `jwks_uri` and `end_session_endpoint`, is read
+  from `<issuer>/.well-known/openid-configuration`. No path is hard-coded,
+  and a discovery document whose `issuer` differs from the configured one is
+  refused.
+- Sign-in uses PKCE S256, a `state` and a `nonce`, each new per login. The
+  callback's `state` is checked before anything else, error responses
+  included. The id_token's RS256 signature (against `jwks_uri`), `iss`,
+  `aud`, `exp` and `nonce` are validated.
+- The profile comes from userinfo: `sub`, `name` (the F3 name), `picture`,
+  `email` and `email_verified`. A claim userinfo leaves out is left out of
+  the profile, and a missing `email_verified` reads as false.
+- When the app calls the API, `resource=<F3_API_AUDIENCE>` is sent on the
+  authorization, token and refresh requests.
+- A return path is kept only when it is same-origin relative (`/x`, not
+  `//x` or `/\x`); anything else becomes `/`.
+- Sessions and login transactions are sealed as JWE (`dir`, `A256GCM`) with a
+  key derived by HKDF-SHA-256 from a secret of at least 32 bytes, and carry
+  an expiry. Unsealing a tampered, foreign or expired value gives no session.
+- The access-token verifier accepts a token only when its issuer, RS256
+  signature (against `jwks_uri`), `exp` (with 60 seconds of clock tolerance),
+  `sub` and `aud` (equal to, or an array including, `F3_API_AUDIENCE`) are
+  valid. An id_token is refused because its `aud` is a client id.
+- Only a loopback issuer (`localhost`, `127.0.0.1`, `[::1]`) may use plain
+  HTTP.
+- Failures are an `SsoError` with a `code`: the provider's OIDC error code
+  when it sent one, `state_mismatch`, `invalid_response`, `discovery_failed`,
+  and for the verifier `invalid_token`, `expired` or `jwks_unavailable`. A
+  provider or JWKS outage is `provider_unavailable` or `jwks_unavailable`,
+  never a pass and never a sign-out.
 
 ## 3. User stories
 
@@ -212,6 +248,25 @@ the one already on the row.
 - **AC-22** — GIVEN any client WHEN it asks for the `client_credentials`
   grant THEN the provider answers `unsupported_grant_type`, and discovery
   doesn't list that grant.
+- **AC-23** — GIVEN `@f3nation/sso` WHEN an onboarded user signs in through
+  it THEN it returns an id_token, an access token whose `aud` is
+  `F3_API_AUDIENCE` when `resource` is configured, and the userinfo profile
+  with `sub` equal to `users.id` as a string.
+- **AC-24** — GIVEN a login started by `@f3nation/sso` WHEN the callback's
+  `state` differs, the PKCE verifier is wrong, or the id_token's `nonce`,
+  `iss`, `aud`, `exp`, algorithm or signature is wrong THEN the login fails
+  with an `SsoError` and no session is created.
+- **AC-25** — GIVEN a `prompt=none` login WHEN the provider answers
+  `login_required` or `interaction_required` THEN `@f3nation/sso` reports an
+  `SsoError` with that code.
+- **AC-26** — GIVEN the access-token verifier WHEN a token has another
+  issuer, another `aud` (an id_token included), a non-RS256 algorithm, a
+  signature from a key not at `jwks_uri`, or expired more than 60 seconds ago
+  THEN it is refused with `invalid_token` or `expired`; WHEN the JWKS can't be
+  fetched THEN it fails with `jwks_unavailable`.
+- **AC-27** — GIVEN a value sealed with `sealSession` WHEN it is altered,
+  unsealed with another secret or past its expiry THEN `unsealSession`
+  returns `null`.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -258,6 +313,16 @@ the one already on the row.
   `client_credentials`.
 - **Silent and signed-out flows** (AC-19, AC-20): `prompt=none` with and
   without a session; RP-initiated logout.
+- **Client library against the provider** (AC-23, AC-25, AC-26): sign in
+  through `@f3nation/sso`, verify its access token with the verifier, refuse
+  its id_token as an access token, `login_required` with no session, sign-out
+  URL on `end_session_endpoint`
+  ([`sso-client.test.ts`](../../apps/auth/__tests__/lib/sso-client.test.ts)).
+- **Client library checks** (AC-24, AC-26, AC-27): state, PKCE and nonce
+  mismatch; wrong `iss`, `aud`, `exp`, algorithm or key; JWKS failure;
+  seal/unseal round trip, tampering, wrong key and expiry; sign-out URL;
+  unsafe return paths, against a local test provider in
+  [`packages/sso/src`](../../packages/sso/src).
 
 ## 8. Observability
 
