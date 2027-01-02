@@ -9,7 +9,6 @@ import pytest
 from slack_bolt.authorization.authorize import InstallationStoreAuthorize
 from slack_bolt.context import BoltContext
 from slack_bolt.error import BoltError
-from slack_sdk.errors import SlackApiError
 from slack_sdk.oauth.installation_store import Installation
 from slack_sdk.oauth.token_rotation import TokenRotator
 from sqlalchemy.exc import OperationalError
@@ -23,6 +22,7 @@ from tests.utilities.slack_tokens.test_refresh_postgres import (
     STORED_TOKEN,
     TEAM_ID,
     FakeRotator,
+    _rejection,
     _row,
     _seed,
     encryption_key,  # noqa: F401  (autouse fixture)
@@ -98,9 +98,9 @@ def test_find_bot_returns_none_for_unknown_workspace(isolated_postgres, rotator)
     assert SlackSpaceInstallationStore().find_bot(enterprise_id=None, team_id="T_NONE") is None
 
 
-def test_find_bot_returns_stored_token_when_refresh_fails(isolated_postgres, monkeypatch):
+def test_find_bot_returns_stored_token_on_transient_slack_error(isolated_postgres, monkeypatch):
     _seed(isolated_postgres, expires_in=timedelta(minutes=30))
-    failing = FakeRotator(error=SlackApiError("boom", {"error": "invalid_refresh_token"}))
+    failing = FakeRotator(error=_rejection("internal_error"))
     monkeypatch.setattr(refresh, "_rotator", lambda: failing)
 
     bot = SlackSpaceInstallationStore().find_bot(enterprise_id=None, team_id=TEAM_ID)
@@ -355,3 +355,41 @@ def test_bolt_authorize_never_rotates(isolated_postgres, monkeypatch, lock_times
     assert bolt_rotations == []
     assert save_bot_calls == []
     assert fake.calls == (0 if lock_times_out else 1)
+
+
+def test_authorize_reports_a_committed_block_once(isolated_postgres, rotator, caplog):  # noqa: F811
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    rotator.error = _rejection("invalid_refresh_token")
+    installations = SlackSpaceInstallationStore()
+    for _ in range(2):
+        assert installations.find_bot(enterprise_id=None, team_id=TEAM_ID) is None
+    assert rotator.calls == 1
+    blocked = [r for r in caplog.records if r.msg == "slack.token.refresh_blocked"]
+    assert len(blocked) == 1
+    assert blocked[0].levelno == logging.ERROR
+    assert blocked[0].json_fields == {
+        "event": "slack.token.refresh_blocked",
+        "team_id": TEAM_ID,
+        "path": "authorize",
+        "error_code": "invalid_refresh_token",
+    }
+
+
+def test_oauth_reinstall_after_delete(isolated_postgres, rotator):  # noqa: F811
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    rotator.error = _rejection("app_uninstalled")
+    installations = SlackSpaceInstallationStore()
+    assert installations.find_bot(enterprise_id=None, team_id=TEAM_ID) is None
+    installations.delete_bot(enterprise_id=None, team_id=TEAM_ID)
+    installations.save_bot(_installation().to_bot())
+    assert _row(isolated_postgres)["bot_refresh_error"] == "app_uninstalled"
+
+    with pytest.raises(BoltError):
+        installations.save(_installation(bot_refresh_token=None))
+    assert _row(isolated_postgres)["bot_refresh_error"] == "app_uninstalled"
+
+    installations.save(_installation(bot_refresh_token=None, bot_token_expires_at=None))
+    row = _row(isolated_postgres)
+    assert row["bot_refresh_error"] is None
+    assert row["bot_refresh_blocked_at"] is None
+    assert installations.find_bot(enterprise_id=None, team_id=TEAM_ID).bot_token == NEW_TOKEN
