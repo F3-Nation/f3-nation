@@ -10,6 +10,7 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import duckdb
+from google.api_core.exceptions import GoogleAPIError
 from google.cloud.storage import Client as StorageClient  # type: ignore[import-untyped]
 
 from .achievements import DATASETS, EarnedAwards, RuleError, open_datasets, parse_rule, users_who_met
@@ -69,6 +70,13 @@ def award_achievements(
             files = download_datasets(publisher, release, DATASETS, Path(workspace))
         except CurrentReleaseError as error:
             logger.error("analytics.achievements.release_refused", error, reason=error.reason)
+            return False
+        except GoogleAPIError as error:
+            logger.error("analytics.achievements.release_refused", error, reason="release_unavailable")
+            return False
+        except ValueError as error:
+            # The pointer, a manifest or a data file isn't what was published.
+            logger.error("analytics.achievements.release_refused", error, reason="release_invalid")
             return False
         try:
             achievements = api.automatic_achievements()

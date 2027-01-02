@@ -276,10 +276,12 @@ non-zero when it can't start, or when any achievement fails; the others are stil
 awarded. Fix the cause and run it again:
 
 - A refused release, unreadable rules or a failed achievement logs a `reason`.
+  `release_unavailable` means the bucket refused or lacked a file: check access to it.
+  `release_invalid` means a file isn't what was published.
 - `analytics.achievements.achievement_not_listed` means the id given isn't an active,
   nation-wide, automatic achievement.
 - `analytics.etl.cli_failed` logs only the error's type and where it was raised. Check
-  the settings, the credentials and access to the bucket.
+  the settings and the credentials.
 
 ## Publication, CAS, and rollback
 

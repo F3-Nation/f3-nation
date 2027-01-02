@@ -200,8 +200,8 @@ Columns, in order: `q_who`, `region_name`, `ao_name`, `start_date`,
 `start_time`.
 
 Retain the supplied `pax_count IS NULL` proxy filter, plus active events with
-`start_date <= as_of_date`. An event with recorded attendance but no saved count
-is therefore in both this dataset and `event_info`. The AO and its parent are ordinary inner joins on
+`start_date <= as_of_date`. An event in this dataset is also in `event_info`
+when it has actual (not planned) attendance. The AO and its parent are ordinary inner joins on
 `ei.org_id` and `ao.parent_id`; no `org_type` predicate validates either row as
 an AO or region. `region_name` and `ao_name` are labels from those joined rows,
 not inferred or type-checked labels. Q names include

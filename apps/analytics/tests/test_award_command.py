@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 from achievement_data import OTHER_AO_ID, PAX, Q, add_event, source_database
 from test_f3_api import api  # noqa: F401 - a fixture
-from test_publication import Blob, Storage, reset, settings
+from test_publication import Blob, Storage, Stored, reset, settings
 
 from analytics import cli, pipeline
 
@@ -296,6 +296,34 @@ def test_a_stale_release_awards_nothing(api, publish, award):  # noqa: F811
     assert code == 1
     assert api.requests == []
     assert contexts(records, "analytics.achievements.release_refused") == [{"reason": "release_too_old"}]
+
+
+def change_dataset(name):
+    Blob.objects[name] = Stored(Blob.objects[name].content, Blob.objects[name].generation + 1000)
+
+
+def break_pointer(_name):
+    Blob.objects["analytics/current.json"] = Stored(b"{", 1)
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason", "error_type"),
+    [
+        (break_pointer, "release_invalid", "JSONDecodeError"),
+        (change_dataset, "release_invalid", "ValueError"),
+        (lambda name: Blob.objects.pop(name), "release_unavailable", "NotFound"),
+    ],
+)
+def test_a_release_that_cannot_be_read_awards_nothing(api, publish, award, damage, reason, error_type):  # noqa: F811
+    publish(winter_events)
+    damage(next(name for name in Blob.objects if "/event_info/partitions/" in name))
+
+    code, records = award()
+
+    assert code == 1
+    assert api.requests == []
+    (refused,) = [record for record in records if record["event"] == "analytics.achievements.release_refused"]
+    assert (refused["context"], refused["error"]["type"]) == ({"reason": reason}, error_type)
 
 
 def test_a_release_at_the_age_limit_is_used(api, publish, award):  # noqa: F811
