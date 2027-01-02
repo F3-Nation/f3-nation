@@ -409,8 +409,9 @@ async function scheduledSeries(
  * recorded moves, so the caller can see what a replacement would overlap. The
  * caller must hold those dates, never deactivate them.
  *
- * Without a schedule or end date change, leave existing dates alone. An admin
- * can move one date without an exception, and a gap may be a date
+ * Without a schedule change, gaps and off-schedule dates up to the latest date
+ * (or an earlier end date) are left alone, even when the end date changed: an
+ * admin can move one date without an exception, and a gap may be a date
  * someone deleted.
  */
 export function scheduleChanges(
