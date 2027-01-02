@@ -342,19 +342,29 @@ def test_hourly_rejection_skips_member_sync_until_reinstalled(isolated_postgres,
 
 
 @postgres_fixture.requires_postgres
-def test_block_does_not_mask_decryption_failure(isolated_postgres, monkeypatch):
+def test_block_does_not_mask_decryption_failure(isolated_postgres, monkeypatch, caplog):
     monkeypatch.setenv("SLACK_TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
     _seed(isolated_postgres, "T_RETRY", timedelta(minutes=30))
     _seed(isolated_postgres, "T_BLOCKED", timedelta(minutes=30))
     with Session(isolated_postgres) as session:
         row = session.scalars(select(SlackSpace).where(SlackSpace.team_id == "T_BLOCKED")).one()
-        row.bot_refresh_blocked_at = datetime.now(timezone.utc)
+        blocked_at = datetime.now(timezone.utc)
+        row.bot_refresh_blocked_at = blocked_at
         row.bot_refresh_error = "tokens_revoked"
         session.commit()
     for _ in range(2):
+        caplog.clear()
         assert refresh_slack_tokens.refresh_expiring_tokens() == {
             "refreshed": 0,
             "failed": 1,
             "skipped": 0,
             "blocked": 1,
+        }
+        [warning] = [r for r in caplog.records if r.getMessage() == "slack.token.still_blocked"]
+        assert warning.levelno == logging.WARNING
+        assert warning.json_fields == {
+            "event": "slack.token.still_blocked",
+            "team_id": "T_BLOCKED",
+            "error_code": "tokens_revoked",
+            "blocked_at": blocked_at.isoformat(),
         }

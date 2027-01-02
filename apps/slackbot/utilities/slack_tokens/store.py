@@ -78,9 +78,8 @@ class SlackSpaceInstallationStore(InstallationStore):
         try:
             bot = refresh_if_needed(team_id, minutes_before_expiration=STORE_WINDOW_MINUTES, path="authorize")
         except (TokenDecryptError, TokenSaveError, SlackClientError, OSError):
-            # Failures are logged by refresh.py. The stored token may still be valid, so a refresh
-            # problem or an unreachable Slack API doesn't fail the request; Slack rejects the token
-            # if it is not.
+            # A transient failure can leave a usable token. load_bot returns None
+            # if the rejection committed a block instead.
             bot = load_bot(team_id)
         except Exception as e:
             # Bolt logs an authorize exception only at INFO, so record it at ERROR before it propagates.

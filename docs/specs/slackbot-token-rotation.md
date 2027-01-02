@@ -143,10 +143,11 @@ refreshes earlier than its window.
   called exactly once, and both return the token that was saved.
 - **AC-4** — GIVEN a row holding a token that expires at time T WHEN any
   write offers a token that expires before T, or a token with no expiry, THEN
-  the row is unchanged. GIVEN a row whose token has no expiry WHEN any write
-  offers a token THEN the row holds the offered token.
-- **AC-5** — GIVEN a row with a null expiry WHEN any path reads it THEN the
-  stored token is used as-is and no refresh is attempted.
+  the row is unchanged. GIVEN an unblocked row whose token has no
+  expiry WHEN any write offers a token THEN the row holds the offered token.
+  AC-20 covers blocked rows.
+- **AC-5** — GIVEN an unblocked row with a token and a null expiry WHEN any
+  path reads it THEN the stored token is used as-is and no refresh is attempted.
 - **AC-6** — GIVEN a new installation or reinstall through Bolt's OAuth flow
   WHEN Slack returns a rotating token THEN the `slack_spaces` row for that team
   holds the access token, its expiry and the encrypted refresh token, and no
@@ -224,7 +225,7 @@ refreshes earlier than its window.
 - **AC-17** — GIVEN `ADMIN_TEAM_ID` names a workspace with a `slack_spaces`
   row WHEN the connection-request flow notifies admins in `ADMIN_CHANNEL_ID`
   THEN the token comes from the getter for that team. GIVEN `ADMIN_TEAM_ID` is
-  unset or its workspace has no stored token THEN no admin notification is
+  unset or its workspace has no usable token THEN no admin notification is
   sent and `slack.token.admin_team_missing` is logged; the rest of the
   connection-request flow continues without the admin notification.
 - **AC-18** — GIVEN a rotating row WHEN Bolt authorizes a request for that
@@ -239,8 +240,10 @@ refreshes earlier than its window.
 - **AC-20** — GIVEN a renewal response with HTTP 200, `ok: false` and
   `invalid_refresh_token`, `app_uninstalled` or `tokens_revoked` THEN the
   first rejection logs a failure and blocks the installation under its lock.
-  A sweep that encounters the rejection fails after completing its other work.
-  Later sweeps count the block separately without failing. Once the block
+  A sweep that receives the rejection fails after completing its other work.
+  If Bolt or the getter records the block first, that rejection does not fail
+  the hourly job. A sweep counts blocks present at selection separately and
+  skips a token that becomes blocked before its locked read. Once the block
   commits, new Bolt and Python token lookups, including member sync, return
   no credentials. Clients that already hold a token can still use it.
   Timeouts, rate limits, server errors, failed writes and decryption errors
@@ -331,6 +334,9 @@ values, refresh tokens or key material, only the team ID.
   an exchange fails, and `convert_slack_tokens.save_retry` when a conversion
   save retry fails with anything other than a database error (such as a lock
   timeout). Alert on any occurrence in the sweep.
+- `slack.token.refresh_blocked`: team ID, path and Slack error code. Logged
+  at ERROR once after a terminal rejection commits, including when Bolt or
+  the getter encounters it first. Later skips do not emit this event.
 - `slack.token.rotation_lost`: team ID, path. Logged at ERROR when Slack
   issued new tokens but neither the first save nor its retries in fresh
   transactions stored them. Slack has revoked the stored tokens, so the
@@ -349,16 +355,20 @@ values, refresh tokens or key material, only the team ID.
 - `slack.token.lock_timeout`: team ID, path. Logged at WARNING when a
   refresh, or a retry saving rotated tokens, times out waiting for the
   workspace's lock.
+- `slack.token.still_blocked`: team ID, Slack error code and block timestamp.
+  Logged at WARNING for each already blocked workspace in the sweep window
+  so operators can identify which installations need attention.
 - `slack.token.sweep_complete`: counts of workspaces refreshed, skipped,
   failed and already blocked (`blocked`) at selection; WARNING when any failed, INFO otherwise.
 - `slack.token.revoked_retry`: team ID, whether the retry succeeded.
 - `slack.token.decrypt_failed`: team ID.
 - `slack.token.admin_team_missing`: whether `ADMIN_TEAM_ID` is unset or its
-  workspace has no stored token.
+  workspace has no usable token (none stored, or renewal blocked).
 - `slack.token.encryption_key_invalid`: logged at ERROR when the app or the
   hourly job starts outside local development and `SLACK_TOKEN_ENCRYPTION_KEY`
   is unset or doesn't parse. No key material.
-- `slack.token.install_refused`: team ID. An OAuth install's token was not
-  saved because it expires before the stored rotating token, or has no expiry.
+- `slack.token.install_refused`: team ID. The offered OAuth token would
+  replace a rotating token with an earlier expiry or no expiry, or the
+  installation does not meet the recovery conditions in AC-20.
 - `slack.token.save_refused`: team ID, path. A refresh or a Bolt save offered
   a token the save guard rejected.

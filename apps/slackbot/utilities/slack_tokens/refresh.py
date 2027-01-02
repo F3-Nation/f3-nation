@@ -359,10 +359,13 @@ def refresh_if_needed(team_id: str, *, minutes_before_expiration: int, path: str
     process that waited on the lock sees the token the other one saved and
     doesn't call Slack again.
 
-    Slack revokes the stored tokens when it issues new ones, so a failed save
-    of the new ones is retried in fresh transactions (`_save_rotated`). Raises
-    `TokenSaveError` if every save fails, after logging
-    `slack.token.rotation_lost`.
+    Return None if the token is missing or blocked. A terminal rejection
+    commits the block before propagating Slack's error. A failed block write
+    raises TokenSaveError without reporting a lost rotation.
+
+    Slack revokes the stored credentials when it issues new ones. If saving
+    them fails, retry in fresh transactions. Keep a concurrent replacement;
+    if the rotation is lost, log `slack.token.rotation_lost` and raise TokenSaveError.
     """
     unlocked = load_bot(team_id)
     if unlocked is None or not _due(unlocked, minutes_before_expiration):
@@ -403,6 +406,7 @@ def refresh_if_needed(team_id: str, *, minutes_before_expiration: int, path: str
             if rejection is not None:
                 # Commit under the lock, outside the handler so a save error cannot chain Slack's response.
                 _flush(session, team_id, path, commit=True)
+                _log(logging.ERROR, "slack.token.refresh_blocked", team_id, path=path, error_code=code)
                 raise rejection
             if rotated is None:
                 return stored

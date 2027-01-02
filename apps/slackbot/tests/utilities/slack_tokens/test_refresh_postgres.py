@@ -818,7 +818,9 @@ def test_waiting_renewal_rechecks_block_under_lock(isolated_postgres, rotator, m
     assert rotator.calls == 1
 
 
-def test_failed_block_commit_surfaces_database_failure_without_marking_row(isolated_postgres, rotator, monkeypatch):
+def test_failed_block_commit_surfaces_database_failure_without_marking_row(
+    isolated_postgres, rotator, monkeypatch, caplog
+):
     _seed(isolated_postgres, expires_in=timedelta(minutes=30))
     rotator.error = _rejection("invalid_refresh_token")
     commit = Session.commit
@@ -831,6 +833,7 @@ def test_failed_block_commit_surfaces_database_failure_without_marking_row(isola
     monkeypatch.setattr(Session, "commit", fail_block)
     with pytest.raises(refresh.TokenSaveError) as error:
         refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=120, path="sweep")
+    assert "slack.token.refresh_blocked" not in _events(caplog)
     assert error.value.__context__ is None
     assert refresh.load_bot(TEAM_ID).bot_token == STORED_TOKEN
     rotator.error = None
