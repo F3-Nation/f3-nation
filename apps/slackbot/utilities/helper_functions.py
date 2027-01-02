@@ -252,7 +252,11 @@ def get_channel_names(
     return [names[channel_id] for channel_id in array_of_channel_ids if channel_id in names]
 
 
-def _channel_names_by_id(channel_ids: List[str], client: WebClient) -> Dict[str, str]:
+# Stands in for a linked channel's name in plain text when Slack gives the bot no name for that channel.
+UNKNOWN_CHANNEL_NAME = "unknown-channel"
+
+
+def _channel_names_by_id(channel_ids: List[str], client: WebClient, *, team_id: str | None = None) -> Dict[str, str]:
     """The name of each channel, leaving out any that Slack gives no name for."""
     names = {}
     channel_records = client.conversations_list().get("channels")
@@ -262,7 +266,21 @@ def _channel_names_by_id(channel_ids: List[str], client: WebClient) -> Dict[str,
         if channel:
             channel_name = channel[0].get("name")
         else:
-            channel_info_dict = client.conversations_info(channel=channel_id)
+            try:
+                channel_info_dict = client.conversations_info(channel=channel_id)
+            except SlackApiError as error:
+                if error.response.get("error") != "channel_not_found":
+                    raise
+                # A channel the bot can't see (e.g. private) has no name to show; the caller still goes on.
+                log_error_event(
+                    logging.getLogger(__name__),
+                    "slack.channel.lookup_failed",
+                    error,
+                    level=logging.WARNING,
+                    channel_id=channel_id,
+                    team_id=team_id,
+                )
+                continue
             channel_name = safe_get(channel_info_dict, "channel", "name") or None
         if channel_name:
             names[channel_id] = channel_name
@@ -987,7 +1005,10 @@ def replace_user_channel_ids(
     text = text.format(*slack_user_names)
 
     slack_channel_ids = re.findall(CHANNEL_PATTERN, text or "")
-    slack_channel_names = get_channel_names(slack_channel_ids, logger, client)
+    channel_names = (
+        _channel_names_by_id(slack_channel_ids, client, team_id=region_record.team_id) if slack_channel_ids else {}
+    )
+    slack_channel_names = [channel_names.get(channel_id, UNKNOWN_CHANNEL_NAME) for channel_id in slack_channel_ids]
 
     text = re.sub(CHANNEL_PATTERN, "{}", text)
     text = text.format(*slack_channel_names)
@@ -1028,7 +1049,7 @@ def replace_rich_text_user_channel(
 
     # Looked up together, since each lookup fetches the workspace's channel list.
     channel_ids = channel_ids_in(safe_get(new_block, "elements") or [])
-    channel_names = _channel_names_by_id(channel_ids, client) if channel_ids else {}
+    channel_names = _channel_names_by_id(channel_ids, client, team_id=region_record.team_id) if channel_ids else {}
 
     def replace_in(elements: List[Dict[str, Any]]) -> None:
         for element in elements:

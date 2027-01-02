@@ -1476,6 +1476,72 @@ def test_posted_backblast_saves_its_slack_message(submission_body, posting_conte
     assert fields["name"] == "Test Workout"
 
 
+def test_a_moleskin_linking_channels_without_a_name_still_posts_and_saves(
+    submission_body, posting_context, region_record, caplog
+):
+    def channel(channel_id):
+        return {"type": "channel", "channel_id": channel_id}
+
+    moleskin = {
+        "type": "rich_text",
+        "elements": [
+            {
+                "type": "rich_text_section",
+                "elements": [channel("CPUBLIC"), {"type": "text", "text": " "}, channel("CPRIVATE")]
+                + [{"type": "text", "text": " "}, channel("CNAMELESS")],
+            }
+        ],
+    }
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_MOLESKIN][actions.BACKBLAST_MOLESKIN]["rich_text_value"] = moleskin
+    client = posting_context.client
+    client.conversations_list.return_value = {"channels": [{"id": "CPUBLIC", "name": "ao-public"}]}
+
+    def conversations_info(channel):
+        if channel == "CPRIVATE":
+            raise SlackApiError("channel_not_found", {"ok": False, "error": "channel_not_found"})
+        return {"channel": {}}
+
+    client.conversations_info.side_effect = conversations_info
+
+    with caplog.at_level(logging.WARNING, logger="utilities.helper_functions"):
+        fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert "ao-public unknown-channel unknown-channel" in fields["backblast"]
+    assert fields["backblastTs"] == 999.0
+    client.chat_postMessage.assert_called_once()
+    # Only the saved text gets the placeholder: the region's own post keeps the channel links as written.
+    assert client.chat_postMessage.call_args.kwargs["blocks"][1] == moleskin
+    failures = [r for r in caplog.records if r.message.startswith("slack.channel.lookup_failed")]
+    assert failures
+    for record in failures:
+        assert record.levelno == logging.WARNING
+        assert "channel_id=CPRIVATE" in record.message and "slack_error=channel_not_found" in record.message
+        assert f"team_id={region_record.team_id}" in record.message
+
+
+def test_a_failed_channel_lookup_for_another_reason_does_not_post_or_save(
+    submission_body, posting_context, region_record
+):
+    moleskin = {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [{"type": "channel", "channel_id": "CPRIVATE"}]}],
+    }
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_MOLESKIN][actions.BACKBLAST_MOLESKIN]["rich_text_value"] = moleskin
+    client = posting_context.client
+    client.conversations_list.return_value = {"channels": []}
+    client.conversations_info.side_effect = SlackApiError("ratelimited", {"ok": False, "error": "ratelimited"})
+
+    with pytest.raises(SlackApiError) as raised:
+        _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert raised.value.response["error"] == "ratelimited"
+    client.conversations_info.assert_called_once_with(channel="CPRIVATE")
+    client.chat_postMessage.assert_not_called()
+    posting_context.save.assert_not_called()
+
+
 def test_a_failed_save_takes_down_the_new_post_and_reports_the_reason(submission_body, posting_context, region_record):
     posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Every attendee must be an active user"}))
     logger = MagicMock()
