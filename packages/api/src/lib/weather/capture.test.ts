@@ -555,6 +555,40 @@ describe("captureWeather from Open-Meteo", () => {
     },
   );
 
+  it.each([
+    // 030 on 2026-07-01 (EDT, UTC-4) is 00:30 AM -> 04:30 UTC (nearest hour 04:00).
+    ["030", "2026-07-01", "04:00"],
+    // 130 on 2026-07-01 (EDT, UTC-4) is 01:30 AM -> 05:30 UTC (nearest hour 05:00), not 13:00 EDT.
+    ["130", "2026-07-01", "05:00"],
+    // 215 on 2026-07-01 (EDT, UTC-4) is 02:15 AM -> 06:15 UTC (nearest hour 06:00), not 21:05 EDT.
+    ["215", "2026-07-01", "06:00"],
+    // 239 on 2026-07-01 (EDT, UTC-4) is 02:39 AM -> 06:39 UTC (nearest hour 07:00), not 23:09 EDT.
+    ["239", "2026-07-01", "07:00"],
+  ])(
+    "parses unpadded 3-digit start time %j without matching a two-digit hour",
+    async (startTime, day, expectedHour) => {
+      const http = fakeHttp({
+        [POINTS_URL]: reply(404),
+        [OPEN_METEO_URL]: openMeteo(
+          ["04:00", "05:00", "06:00", "07:00", "08:00"].map(
+            (h) => `${day}T${h}`,
+          ),
+          { temperature_2m: [39, 40, 41, 42, 43] },
+        ),
+      });
+
+      await expect(
+        capture(http, {
+          startDate: day,
+          startTime,
+          now: new Date(`${day}T12:00:00Z`),
+        }),
+      ).resolves.toMatchObject({
+        observed_at: `${day}T${expectedHour}:00Z`,
+      });
+    },
+  );
+
   it("falls back to utc_offset_seconds for a zone name it doesn't know", async () => {
     const http = fakeHttp({
       [POINTS_URL]: reply(404),
@@ -744,7 +778,7 @@ describe("captureWeather fallback and retry rules", () => {
     expect(http.calls).toEqual([]);
   });
 
-  it.each(["5:30", "2400", "0560", "", "05300"])(
+  it.each(["5:30", "53", "175", "2400", "0560", "", "0", "05300"])(
     "stores nothing and makes no request for the invalid start time %j",
     async (startTime) => {
       const http = fakeHttp({});
