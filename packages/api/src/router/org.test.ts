@@ -646,22 +646,27 @@ describe("Org Router", () => {
   describe("byId", () => {
     it("should return an org by ID", async () => {
       const client = createTestClient();
+      const nation = await getOrCreateF3NationOrg();
+      const [region] = await db
+        .insert(schema.orgs)
+        .values({
+          name: `ById Region ${uniqueId()}`,
+          orgType: "region",
+          parentId: nation.id,
+          isActive: true,
+        })
+        .returning();
+      if (!region) throw new Error("Failed to create region");
+      createdOrgIds.push(region.id);
 
-      // Get a test org ID
-      const [testOrg] = await db
-        .select({ id: schema.orgs.id })
-        .from(schema.orgs)
-        .limit(1);
+      const result = await client.org.byId({ id: region.id });
 
-      if (testOrg) {
-        const result = await client.org.byId({
-          id: testOrg.id,
-        });
-
-        expect(result).toHaveProperty("org");
-        expect(result.org).not.toBeNull();
-        expect(result.org?.id).toBe(testOrg.id);
-      }
+      expect(result.org).toMatchObject({
+        id: region.id,
+        name: region.name,
+        orgType: "region",
+        parentId: nation.id,
+      });
     });
 
     it("should return null for non-existent org", async () => {
@@ -3756,7 +3761,7 @@ describe("Org Router", () => {
           isActive: true,
         })
         .returning();
-      if (!region) return;
+      if (!region) throw new Error("Failed to create region");
       createdOrgIds.push(region.id);
 
       const [ao] = await db
@@ -3768,7 +3773,7 @@ describe("Org Router", () => {
           isActive: true,
         })
         .returning();
-      if (!ao) return;
+      if (!ao) throw new Error("Failed to create AO");
       createdOrgIds.push(ao.id);
 
       // Create a recurring series (event with recurrence pattern)
@@ -3788,7 +3793,7 @@ describe("Org Router", () => {
           isPrivate: false,
         })
         .returning();
-      if (!series) return;
+      if (!series) throw new Error("Failed to create series");
 
       // Create a past instance (should NOT be soft-deleted)
       const [pastInstance] = await db
@@ -3803,6 +3808,7 @@ describe("Org Router", () => {
           isPrivate: false,
         })
         .returning();
+      if (!pastInstance) throw new Error("Failed to create past instance");
 
       // Create future instances (should be soft-deleted)
       const futureInstanceIds: number[] = [];
@@ -3864,13 +3870,11 @@ describe("Org Router", () => {
       expect(futureInstances.every((i) => i.isActive === false)).toBe(true);
 
       // Assert past instance is NOT soft-deleted
-      if (pastInstance) {
-        const [past] = await db
-          .select()
-          .from(schema.eventInstances)
-          .where(eq(schema.eventInstances.id, pastInstance.id));
-        expect(past?.isActive).toBe(true);
-      }
+      const [past] = await db
+        .select()
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, pastInstance.id));
+      expect(past?.isActive).toBe(true);
 
       // Cleanup: hard-delete test event instances, series, and orgs
       await db

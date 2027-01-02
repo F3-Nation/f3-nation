@@ -221,28 +221,40 @@ describe("Event Tag Router", () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
 
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create test region");
+      const tagIds: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        const tag = await createTestEventTag({ specificOrgId: region.id });
+        if (!tag) throw new Error("Failed to create test event tag");
+        tagIds.push(tag.id);
+      }
+
       const client = createTestClient();
+      const onlyThisRegion = {
+        orgIds: [region.id],
+        ignoreNationEventTags: true,
+      };
       const page1 = await client.eventTag.all({
+        ...onlyThisRegion,
         pageIndex: 0,
         pageSize: 2,
       });
 
       const page2 = await client.eventTag.all({
+        ...onlyThisRegion,
         pageIndex: 1,
         pageSize: 2,
       });
 
-      expect(page1.eventTags.length).toBeLessThanOrEqual(2);
-      expect(page2.eventTags.length).toBeLessThanOrEqual(2);
-
-      // Results should be different if there are more than 2 event tags
-      if (
-        page1.totalCount > 2 &&
-        page1.eventTags.length > 0 &&
-        page2.eventTags.length > 0
-      ) {
-        expect(page1.eventTags[0]?.id).not.toBe(page2.eventTags[0]?.id);
-      }
+      // Without a sort, the newest event tag comes first.
+      const newestFirst = [...tagIds].reverse();
+      expect(page1.eventTags.map((et) => et.id)).toEqual(
+        newestFirst.slice(0, 2),
+      );
+      expect(page2.eventTags.map((et) => et.id)).toEqual(newestFirst.slice(2));
+      expect(page1.totalCount).toBe(4);
+      expect(page2.totalCount).toBe(4);
     });
 
     it("applies a LIMIT when pageSize is supplied without pageIndex", async () => {
@@ -510,10 +522,9 @@ describe("Event Tag Router", () => {
       expect(result.eventTag.length).toBeGreaterThan(0);
 
       const created = result.eventTag[0];
-      if (created) {
-        expect(created.name).toBe(eventTagName);
-        createdEventTagIds.push(created.id);
-      }
+      if (!created) throw new Error("Failed to create event tag");
+      createdEventTagIds.push(created.id);
+      expect(created.name).toBe(eventTagName);
     });
 
     it("should create event tag for a specific org", async () => {
@@ -521,7 +532,7 @@ describe("Event Tag Router", () => {
       await mockAuthWithSession(session);
 
       const region = await createTestRegion();
-      if (!region) return;
+      if (!region) throw new Error("Failed to create test region");
 
       const client = createTestClient();
       const eventTagName = `Org Specific Event Tag ${uniqueId()}`;
@@ -537,11 +548,10 @@ describe("Event Tag Router", () => {
       expect(Array.isArray(result.eventTag)).toBe(true);
 
       const created = result.eventTag[0];
-      if (created) {
-        expect(created.name).toBe(eventTagName);
-        expect(created.specificOrgId).toBe(region.id);
-        createdEventTagIds.push(created.id);
-      }
+      if (!created) throw new Error("Failed to create event tag");
+      createdEventTagIds.push(created.id);
+      expect(created.name).toBe(eventTagName);
+      expect(created.specificOrgId).toBe(region.id);
     });
 
     it("should update an existing event tag", async () => {
@@ -615,24 +625,26 @@ describe("Event Tag Router", () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
 
-      // Create event tags with different names
-      await createTestEventTag({ name: `AAA Tag ${uniqueId()}` });
-      await createTestEventTag({ name: `ZZZ Tag ${uniqueId()}` });
+      // Insertion order matches neither direction of the name sort, so ID order
+      // can't pass for name order.
+      const prefix = `Sort ${uniqueId()}`;
+      for (const suffix of ["B", "A", "C"]) {
+        await createTestEventTag({ name: `${prefix} ${suffix}` });
+      }
 
       const client = createTestClient();
       const result = await client.eventTag.all({
+        searchTerm: prefix,
         sorting: [{ id: "name", desc: false }],
         pageIndex: 0,
         pageSize: 100,
       });
 
-      if (result.eventTags.length >= 2) {
-        const names = result.eventTags.map((et) => et.name);
-        // Should be sorted ascending
-        for (let i = 1; i < names.length; i++) {
-          expect(names[i]!.localeCompare(names[i - 1]!) >= 0).toBe(true);
-        }
-      }
+      expect(result.eventTags.map((et) => et.name)).toEqual([
+        `${prefix} A`,
+        `${prefix} B`,
+        `${prefix} C`,
+      ]);
     });
   });
 });
