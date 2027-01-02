@@ -55,12 +55,13 @@ have left the workspace; someone above the region then has to step in.
 - **AC-7** — Neither path gives any role but `admin`, or a role on any other org.
 - **AC-8** — History names the approver, or the member who took the role, as the
   one who made the change.
-- **AC-9** — GIVEN a region with no admin of its own WHEN a member who may not take
-  the role opens settings THEN they get no role, still see the settings for
-  members, and are told the region has no admin. If their F3 account isn't
-  active, they are told to reactivate it. If the role
+- **AC-9** — GIVEN a region with no admin of its own WHEN a member with a
+  linked F3 account who may not take the role opens settings THEN they get no
+  role, still see the settings for members, and are told the region has no admin.
+  If their F3 account isn't active, they are told to reactivate it. If the role
   couldn't be given for another reason, such as the F3 API being down, and the
-  region still has no admin, they are told to try again later.
+  region still has no admin, they are told to try again later. A member with no
+  linked F3 account gets an error instead of settings.
 - **AC-10** — In local development a request is approved automatically. The
   workspace is connected, and the requester becomes an admin if the region has
   none.
@@ -98,8 +99,9 @@ Without either, both fail and no role is given.
 - `slackbot.region_settings.first_admin_failed` (error) records the same fields
   when the role couldn't be given for any other reason.
 - `first_admin_refused_detail` and `first_admin_failed_detail` (warning), under the
-  same prefix, hold the API's message with person data removed. An inactive account
-  writes no detail.
+  same prefix, hold the API's message. Contact details and credentials are
+  redacted by pattern, which doesn't catch names. An inactive account writes no
+  detail.
 - `api.org.claim_first_admin_failed` and `api.org.save_region_details_failed`
   (error) record the region id and the database error code.
 - Any other failure reaches the bot's shared error log.
