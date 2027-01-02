@@ -111,6 +111,43 @@ describe("POST /api/register", () => {
     expect(new Date(stamp as string).toISOString()).toBe(stamp);
   });
 
+  it("explains that the email was merged away, without naming an account", async () => {
+    checkEmailCode.mockResolvedValue(true);
+    fetchMock.mockResolvedValue(
+      Response.json(
+        {
+          code: "CONFLICT",
+          message: "internal",
+          data: { reason: "email_retired" },
+        },
+        { status: 409 },
+      ),
+    );
+    const res = await register(valid);
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string; reason: string };
+    expect(body.reason).toBe("email_retired");
+    expect(body.error).toMatch(/merged into another F3 account/);
+    expect(body.error).not.toContain("@");
+    expect(logWarn.mock.calls).toEqual([["auth.register.email_retired"]]);
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [409, '{"code":"CONFLICT","message":"changed"}'],
+    [409, "<html>"],
+    [400, "<html>"],
+  ])(
+    "treats another %i (%s) as a failed account creation",
+    async (status, body) => {
+      checkEmailCode.mockResolvedValue(true);
+      fetchMock.mockResolvedValue(new Response(body, { status }));
+      const res = await register({ ...valid, homeRegionId: 5 });
+      expect(res.status).toBe(502);
+      expect(logError).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("reports a failed account creation without leaking the API response", async () => {
     checkEmailCode.mockResolvedValue(true);
     fetchMock.mockResolvedValue(

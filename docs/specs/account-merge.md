@@ -68,7 +68,9 @@ unless the retirement is lifted.
   includes a write that was waiting for the merge to commit, at the
   `READ COMMITTED` isolation level the apps write users with. A
   `REPEATABLE READ` write reads an older snapshot and can miss a retirement
-  that commits while it waits.
+  that commits while it waits. Registration tells the person that the email was
+  merged into another account and to sign in with that account, without naming
+  it, and Admin's user form says the same.
 - **AC-23** — GIVEN a retired email WHEN it is lifted THEN a user can be
   created with it again.
 

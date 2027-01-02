@@ -711,6 +711,29 @@ describe("registration", { timeout: 20_000 }, () => {
     expect(screen.queryByText(error)).toBeNull();
   });
 
+  it("offers to sign in with another email when this one was merged away", async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        { error: "This email was merged.", reason: "email_retired" },
+        { status: 409 },
+      ),
+    );
+    await fillForm();
+    submit();
+
+    expect(await screen.findByText("This email was merged.")).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Create Account" }),
+    ).toHaveProperty("disabled", true);
+    expect(signIn).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign in with another email" }),
+    );
+    expect(router.push).toHaveBeenLastCalledWith(
+      `/login/email?callbackUrl=${encodeURIComponent(callback)}`,
+    );
+  });
+
   it.each([false, true])(
     "allows retry after a network failure before creation is confirmed (Better Auth: %s)",
     async (useBetterAuth) => {

@@ -38,7 +38,15 @@ vi.mock("../logger", async (importOriginal) => ({
 }));
 
 import type { Session } from "@acme/auth";
-import { and, authSchema, betterAuthSchema, eq, schema, sql } from "@acme/db";
+import {
+  and,
+  authSchema,
+  betterAuthSchema,
+  eq,
+  inArray,
+  schema,
+  sql,
+} from "@acme/db";
 import { db } from "@acme/db/client";
 import type { UserRole } from "@acme/shared/app/enums";
 import { ERRORS } from "@acme/shared/app/errors";
@@ -1439,6 +1447,43 @@ describe("User Router", () => {
           roles: [],
         }),
       ).rejects.toThrow("already exists");
+    });
+
+    it("refuses a retired email for a new and an existing user, and saves neither", async () => {
+      await mockAuthWithSession(await createNationAdminSession());
+      const client = createTestClient();
+      const retired = `${uniqueId()}-retired@example.test`;
+      const current = `${uniqueId()}-current@example.test`;
+      const [user] = await db
+        .insert(schema.users)
+        .values({ email: current })
+        .returning({ id: schema.users.id });
+      await db.execute(sql`
+        INSERT INTO retired_emails (email, retired_into_user_id)
+        VALUES (${retired}, ${user!.id})`);
+
+      try {
+        for (const id of [undefined, user!.id]) {
+          const refusal = await client.user
+            .crupdate({ id, email: retired, roles: [] })
+            .catch((error: unknown) => error);
+          expect(refusal).toMatchObject({
+            code: "CONFLICT",
+            data: { reason: "email_retired" },
+          });
+          expect((refusal as Error).message).not.toContain("@");
+        }
+        const saved = await db
+          .select({ email: schema.users.email })
+          .from(schema.users)
+          .where(inArray(schema.users.email, [retired, current]));
+        expect(saved).toEqual([{ email: current }]);
+      } finally {
+        await db.execute(
+          sql`DELETE FROM retired_emails WHERE email = ${retired}`,
+        );
+        await db.delete(schema.users).where(eq(schema.users.id, user!.id));
+      }
     });
 
     it("should allow role changes that resend the unchanged profile when admin does not manage user's home region", async () => {
