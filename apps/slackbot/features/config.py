@@ -39,7 +39,11 @@ from utilities.helper_functions import (
 )
 from utilities.slack import actions, forms
 
-ACCOUNT_INACTIVE = "Settings can't be opened because your F3 account isn't active. Reactivate it, then try again."
+NO_ADMIN_ACCOUNT_INACTIVE = (
+    " Your region has no admin. You can't become one because your F3 account isn't active. Reactivate it, then open "
+    "settings again."
+)
+NO_ADMIN_CLAIM_REFUSED = " Your region has no admin, and you couldn't be made one. Ask the F3 Nation admins for help."
 
 
 def build_config_form(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -48,6 +52,7 @@ def build_config_form(body: dict, client: WebClient, logger: Logger, context: di
     if body.get("text") == os.environ.get("SECRET_ADMIN_PASSWORD"):
         db_admin.build_db_admin_form(body, client, logger, context, region_record, update_view_id)
     else:
+        no_admin_reason = None
         if ALL_USERS_ARE_ADMINS:
             user_is_admin = True
         else:
@@ -62,18 +67,22 @@ def build_config_form(body: dict, client: WebClient, logger: Logger, context: di
                     user_is_admin = True
                 except F3ApiError as error:
                     _, summary, code = describe_refusal(error, {}, "")
-                    if code == "ACTING_USER_INVALID":
-                        logger.warning(
-                            f"slackbot.region_settings.first_admin_refused status={error.status_code} {summary} "
+                    if error.status_code == 401:
+                        # The member still gets their own settings, which need no role. Only an inactive account is
+                        # theirs to fix: any other refusal is a missing workspace link or a fault in the bot's setup.
+                        inactive = code == "ACTING_USER_INVALID"
+                        log = logger.warning if inactive else logger.error
+                        log(
+                            f"slackbot.region_settings.first_admin_refused status=401 {summary} "
                             f"region_id={region_record.org_id}"
                         )
-                        send_error_response(body, client, ACCOUNT_INACTIVE)
-                        return
-                    # Someone else may have become the first admin since the list was read.
-                    admin_users = get_admin_users(region_record.org_id, region_record.team_id)
-                    if error.status_code != 409 or not admin_users:
-                        raise
-                    user_is_admin = any(u[0].id == slack_user.user_id for u in admin_users)
+                        no_admin_reason = NO_ADMIN_ACCOUNT_INACTIVE if inactive else NO_ADMIN_CLAIM_REFUSED
+                    else:
+                        # Someone else may have become the first admin since the list was read.
+                        admin_users = get_admin_users(region_record.org_id, region_record.team_id)
+                        if error.status_code != 409 or not admin_users:
+                            raise
+                        user_is_admin = any(u[0].id == slack_user.user_id for u in admin_users)
 
         if user_is_admin:
             config_form = copy.deepcopy(forms.CONFIG_FORM)
@@ -82,6 +91,9 @@ def build_config_form(body: dict, client: WebClient, logger: Logger, context: di
         else:
             if region_record.org_id is None:
                 config_form = copy.deepcopy(forms.CONFIG_NO_ORG_FORM)
+            elif no_admin_reason:
+                config_form = copy.deepcopy(forms.CONFIG_NO_PERMISSIONS_FORM)
+                config_form.blocks[1].label += no_admin_reason
             else:
                 config_form = copy.deepcopy(forms.CONFIG_NO_PERMISSIONS_FORM)
                 config_form.blocks[1].label += " Your region's admin users are: "

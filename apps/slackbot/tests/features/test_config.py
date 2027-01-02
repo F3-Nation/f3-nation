@@ -296,11 +296,19 @@ def test_a_member_made_admin_while_their_claim_was_refused_sees_the_admin_settin
     assert actions.REGION_INFO_BUTTON in view
 
 
-def test_a_member_with_an_inactive_account_is_told_why_settings_cannot_open(monkeypatch):
-    error = F3ApiAuthError(401, '{"code": "ACTING_USER_INVALID"}')
-    _, view = _open_settings(monkeypatch, admins=[[]], api_error=error)
+@pytest.mark.parametrize(
+    "code, reason",
+    [
+        ("ACTING_USER_INVALID", config.NO_ADMIN_ACCOUNT_INACTIVE),
+        ("UNAUTHORIZED", config.NO_ADMIN_CLAIM_REFUSED),
+        ("ACTING_USER_NOT_ALLOWED", config.NO_ADMIN_CLAIM_REFUSED),
+    ],
+)
+def test_a_member_refused_the_role_still_gets_their_own_settings_and_the_reason(monkeypatch, code, reason):
+    _, view = _open_settings(monkeypatch, admins=[[]], api_error=F3ApiAuthError(401, f'{{"code": "{code}"}}'))
 
-    assert config.ACCOUNT_INACTIVE in view
+    assert reason in view
+    assert actions.CONFIG_EMERGENCY_INFO in view
     assert actions.REGION_INFO_BUTTON not in view
 
 
@@ -313,7 +321,7 @@ def test_a_fault_is_raised_even_if_the_region_gained_an_admin(monkeypatch):
 
 @pytest.mark.parametrize(
     "error",
-    [F3ApiError(409, '{"code": "CONFLICT"}'), F3ApiAuthError(401, '{"code": "UNAUTHORIZED"}'), F3ApiError(500, "")],
+    [F3ApiError(409, '{"code": "CONFLICT"}'), F3ApiError(500, "")],
 )
 def test_a_claim_that_leaves_the_region_without_an_admin_is_raised(monkeypatch, error):
     with pytest.raises(F3ApiError) as raised:

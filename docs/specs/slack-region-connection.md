@@ -54,9 +54,10 @@ with nobody who can manage it.
 - **AC-7** — Neither path gives any role but `admin`, or a role on any other org.
 - **AC-8** — History names the approver, or the member who took the role, as the
   one who made the change.
-- **AC-9** — GIVEN a connected region with no admin of its own WHEN a member whose
-  F3 account isn't active opens settings THEN they are told to reactivate it, and
-  get no role.
+- **AC-9** — GIVEN a region with no admin of its own WHEN a member who may not take
+  the role opens settings THEN they get no role, still see the settings for
+  members, and are told the region has no admin. If their F3 account isn't
+  active, they are told to reactivate it.
 - **AC-10** — In local development a request is approved automatically. The
   workspace is connected, and the requester becomes an admin if the region has
   none.
@@ -88,8 +89,9 @@ Without either, both fail and no role is given.
 ## 8. Observability
 
 - `slackbot.region_connection.approval_refused` (warning) and
-  `slackbot.region_settings.first_admin_refused` (warning, for an inactive
-  account) record the region id, the status and the API's error code.
+  `slackbot.region_settings.first_admin_refused` record the region id, the status
+  and the API's error code. The second is a warning for an inactive account and an
+  error otherwise, since the workspace's link or the bot's setup is then at fault.
 - `api.org.claim_first_admin_failed` and `api.org.save_region_details_failed`
   (error) record the region id and the database error code.
 - Any other failure reaches the bot's shared error log.

@@ -639,7 +639,7 @@ def test_a_fault_while_granting_is_raised_and_connects_nothing(monkeypatch, erro
     _assert_nothing_connected(run)
 
 
-def _select_region_locally(monkeypatch, api_error=None):
+def _select_region_locally(monkeypatch, api_error=None, admins=()):
     monkeypatch.setattr(connect, "LOCAL_DEVELOPMENT", True)
     client = MagicMock()
     _patch_approval_flow(monkeypatch, client)
@@ -649,6 +649,7 @@ def _select_region_locally(monkeypatch, api_error=None):
     monkeypatch.setattr(connect.DbManager, "get", MagicMock(return_value=SimpleNamespace(id=42)))
     api = MagicMock()
     api.post.side_effect = api_error
+    monkeypatch.setattr(connect, "get_admin_users", lambda org_id, team_id: list(admins))
     monkeypatch.setattr(connect, "get_f3_api_client", lambda: api)
     steps = MagicMock()
     steps.attach_mock(connect.DbManager.create_or_ignore, "connect")
@@ -689,11 +690,18 @@ def test_local_development_connects_then_makes_the_requester_the_first_admin(mon
 
 
 def test_local_development_still_connects_a_region_that_has_an_admin(monkeypatch):
-    _, _, client = _select_region_locally(monkeypatch, api_error=F3ApiError(409, '{"code": "CONFLICT"}'))
+    _, _, client = _select_region_locally(
+        monkeypatch, api_error=F3ApiError(409, '{"code": "CONFLICT"}'), admins=[MagicMock()]
+    )
 
     assert "automatically approved" in str(client.views_update.call_args.kwargs["view"].to_dict())
 
 
-def test_local_development_reports_a_failed_claim(monkeypatch):
-    with pytest.raises(F3ApiError):
-        _select_region_locally(monkeypatch, api_error=F3ApiError(500, ""))
+@pytest.mark.parametrize(
+    "error, admins",
+    [(F3ApiError(409, '{"code": "CONFLICT"}'), []), (F3ApiError(500, ""), []), (F3ApiError(500, ""), ["someone"])],
+)
+def test_local_development_reports_a_failed_claim(monkeypatch, error, admins):
+    with pytest.raises(F3ApiError) as raised:
+        _select_region_locally(monkeypatch, api_error=error, admins=admins)
+    assert raised.value is error

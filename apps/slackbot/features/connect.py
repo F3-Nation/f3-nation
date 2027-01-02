@@ -30,6 +30,7 @@ from utilities.builders import send_error_response
 from utilities.constants import LOCAL_DEVELOPMENT
 from utilities.database.orm import SlackSettings
 from utilities.database.settings import settings_patch
+from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     get_region_record,
     get_user,
@@ -480,7 +481,7 @@ def handle_approve_connection(
         try:
             claim_first_admin(org_record.id, requester.user_id)
         except F3ApiError as error:
-            if error.status_code != 409:
+            if error.status_code != 409 or not get_admin_users(org_record.id, region_record.team_id):
                 raise
             logger.warning("slackbot.region_connection.first_admin_refused status=409")
 
