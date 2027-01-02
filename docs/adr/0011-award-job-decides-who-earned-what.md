@@ -5,8 +5,9 @@
 
 ## Amendments
 
-| #   | Date | Amended by | What changed |
-| --- | ---- | ---------- | ------------ |
+| #   | Date       | Amended by             | What changed                                                                                                                                                                                                                                                        |
+| --- | ---------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 2027-01-02 | Correction to this ADR | The consequences covered only a cadence edit during a run. A metric, threshold or filter edit has the same window: that run awards users who met the rule as the job read it, and those awards stay. The risk is accepted rather than having the API compare rules. |
 
 ## Context
 
@@ -74,6 +75,7 @@ What the endpoints accept and refuse is in the
 - The API uses the cadence stored when the awards are saved. If an admin changes
   it after the job read the rule, that run's awards are saved for the new kind
   of period. The window is short, and the response names the period used.
+  (see [Amendment 1](#amendments))
 - Awards appear after the datasets are next published and the job next runs,
   not as soon as someone qualifies.
 - A new metric or filter needs a change in the job and in the rule the API
