@@ -15,21 +15,25 @@ from utilities.slack import actions
 
 
 @pytest.mark.parametrize(
-    ("org_id", "user_id", "override", "expect_admin", "expect_achievements"),
+    ("org_id", "user_id", "override", "no_admins", "expect_admin", "expect_achievements"),
     [
-        pytest.param(42, 1, False, True, True, id="enabled-admin"),
-        pytest.param(43, 1, False, True, False, id="excluded-admin"),
-        pytest.param(42, 2, False, False, False, id="member"),
-        pytest.param(42, 2, True, True, True, id="admin-override"),
+        pytest.param(42, 1, False, False, True, True, id="enabled-admin"),
+        pytest.param(43, 1, False, False, True, False, id="excluded-admin"),
+        pytest.param(42, 2, False, False, False, False, id="member"),
+        pytest.param(42, 2, True, False, True, True, id="admin-override"),
+        pytest.param(42, 1, False, True, True, True, id="enabled-first-admin"),
+        pytest.param(43, 1, False, True, True, False, id="excluded-first-admin"),
+        pytest.param(None, 1, False, True, False, False, id="unlinked"),
     ],
 )
-def test_settings_menu(monkeypatch, org_id, user_id, override, expect_admin, expect_achievements):
+def test_settings_menu(monkeypatch, org_id, user_id, override, no_admins, expect_admin, expect_achievements):
     monkeypatch.delenv("SECRET_ADMIN_PASSWORD", raising=False)
     monkeypatch.setattr(config, "ALL_USERS_ARE_ADMINS", override)
     monkeypatch.setattr(constants, "ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS", [42])
     monkeypatch.setattr(config, "get_user", MagicMock(return_value=SimpleNamespace(user_id=user_id)))
     admins = [(SimpleNamespace(id=1), SimpleNamespace(slack_id="U1"))]
-    monkeypatch.setattr(config, "get_admin_users", MagicMock(return_value=admins))
+    admin_lists = [[] if no_admins else admins, admins if org_id is not None else []]
+    monkeypatch.setattr(config, "get_admin_users", MagicMock(side_effect=admin_lists))
     promote = MagicMock()
     monkeypatch.setattr(config, "make_user_admin", promote)
     region = SlackSettings(team_id="T1", org_id=org_id)
@@ -55,7 +59,10 @@ def test_settings_menu(monkeypatch, org_id, user_id, override, expect_admin, exp
         assert actions.CONFIG_USER_SETTINGS in buttons
         assert (actions.CONFIG_CALENDAR in buttons) == expect_admin
         assert buttons.count(actions.CONFIG_ACHIEVEMENTS) == int(expect_achievements)
-        promote.assert_not_called()
+        if no_admins and org_id is not None:
+            promote.assert_called_once_with(org_id, user_id)
+        else:
+            promote.assert_not_called()
 
 
 def selected_values(**overrides):

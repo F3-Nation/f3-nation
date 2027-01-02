@@ -52,6 +52,9 @@ def build_config_form(body: dict, client: WebClient, logger: Logger, context: di
             # user_is_admin = constants.PERMISSIONS[constants.ALL_PERMISSIONS] in user_permissions
             admin_users = get_admin_users(region_record.org_id, region_record.team_id)
             user_is_admin = any(u[0].id == slack_user.user_id for u in admin_users)
+            if region_record.org_id is not None and not admin_users:
+                make_user_admin(region_record.org_id, slack_user.user_id)
+                user_is_admin = True
 
         if user_is_admin:
             config_form = copy.deepcopy(forms.CONFIG_FORM)
@@ -60,9 +63,6 @@ def build_config_form(body: dict, client: WebClient, logger: Logger, context: di
         else:
             if region_record.org_id is None:
                 config_form = copy.deepcopy(forms.CONFIG_NO_ORG_FORM)
-            elif len(admin_users) == 0:
-                make_user_admin(region_record.org_id, slack_user.user_id)
-                config_form = copy.deepcopy(forms.CONFIG_FORM)
             else:
                 config_form = copy.deepcopy(forms.CONFIG_NO_PERMISSIONS_FORM)
                 config_form.blocks[1].label += " Your region's admin users are: "
