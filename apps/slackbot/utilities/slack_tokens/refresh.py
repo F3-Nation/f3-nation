@@ -21,6 +21,8 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Iterator, Literal, Optional, Tuple
+from urllib.parse import urlsplit
+from urllib.request import proxy_bypass_environment
 
 import aiohttp
 from f3_data_models.models import SlackSpace
@@ -59,6 +61,7 @@ class _RenewalConnectionError(SlackClientError):
     def __init__(self, error: aiohttp.ClientError):
         super().__init__("Slack connection failed")
         self.connection_error_type = type(error).__name__
+        self.proxy_status = error.status if isinstance(error, aiohttp.ClientHttpProxyError) else None
 
 
 class IncompleteRotation(SlackClientError):
@@ -132,8 +135,11 @@ class _RenewalClient(WebClient):
         async with asyncio.timeout(self.deadline - time.monotonic()), aiohttp.ClientSession() as session:
             # Let aiohttp label the form body instead of forwarding the SDK's JSON default.
             headers = {name: value for name, value in args["headers"].items() if name.lower() != "content-type"}
+            proxy = self.proxy
+            if proxy and proxy_bypass_environment(urlsplit(url).netloc):
+                proxy = None
             async with session.post(
-                url, data=args["params"], headers=headers, proxy=self.proxy, allow_redirects=False
+                url, data=args["params"], headers=headers, proxy=proxy, allow_redirects=False
             ) as response:
                 if response.status not in _AMBIGUOUS_STATUSES:
                     return {"status": response.status, "headers": {}, "body": "{}"}
@@ -232,6 +238,8 @@ def _error_fields(error: Exception) -> dict:
         r"[A-Za-z_][A-Za-z0-9_]{0,63}", error.connection_error_type
     ):
         fields["connection_error_type"] = error.connection_error_type
+        if isinstance(error.proxy_status, int) and 100 <= error.proxy_status <= 599:
+            fields["proxy_status"] = error.proxy_status
     if isinstance(error, IncompleteRotation):
         fields["reason"] = error.reason
         if error.server_code in _PARTIAL_SUCCESS_CODES:

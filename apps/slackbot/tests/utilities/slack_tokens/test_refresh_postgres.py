@@ -431,6 +431,30 @@ class _FakeHttpResponse:
 
 
 @pytest.mark.parametrize(
+    "exclusion, bypass",
+    [("slack.com", True), ("slack.com:8443", True), ("slack.com:8080", False), ("other.test", False)],
+)
+def test_renewal_proxy_exclusions(monkeypatch, exclusion, bypass):
+    proxy = "http://proxy.test:8080"
+    monkeypatch.setenv("HTTPS_PROXY", proxy)
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setenv("NO_PROXY", exclusion)
+    routes = []
+
+    def respond(self, url, **kwargs):
+        routes.append(kwargs["proxy"])
+        return _FakeHttpResponse({})
+
+    monkeypatch.setattr(aiohttp.ClientSession, "post", respond)
+    client = refresh._RenewalClient()
+    client.deadline = time.monotonic() + 2.5
+    client._perform_urllib_http_request(
+        url="https://slack.com:8443/api/oauth.v2.access", args={"headers": {}, "params": {}}
+    )
+    assert routes == [None if bypass else proxy]
+
+
+@pytest.mark.parametrize(
     "first, attempts, failure",
     [
         ("late_internal_error", 1, refresh.IncompleteRotation),
@@ -626,6 +650,10 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
                 }[first]
             )
             assert "reason" not in final
+            if first == "proxy_refused":
+                assert final["proxy_status"] == 407
+            else:
+                assert "proxy_status" not in final
             assert "private-marker" not in str(final)
         elif first in ("rate_limit", "bad_request"):
             assert final["http_status"] == (429 if first == "rate_limit" else 400)

@@ -90,14 +90,11 @@ All refresh paths share one function:
    return no bot for a blocked installation. If the token no longer expires within the refresh window,
    another process already refreshed it, so return the stored token.
 3. Otherwise call `TokenRotator` with the decrypted refresh token. If the
-   connection breaks, the response is unreadable or a success is incomplete,
+   outcome is ambiguous under AC-21,
    retry once immediately under the same lock if at least one second remains.
    Both requests share a 2.5-second deadline including response body reads.
-   Treat `internal_error` and `fatal_error` on HTTP 200, 500, 502, 503 or 504
-   as ambiguous because Slack may have completed part of the operation.
-   Slack may still accept the original
-   refresh token briefly. Disable SDK retries and never retry an explicit
-   rejection or rate limit in this procedure.
+   Slack may have completed part of the operation but may still accept
+   the original refresh token briefly. Disable SDK retries. Honor `NO_PROXY` for the renewal host.
    Commit only a complete bot response with nonblank access and refresh
    tokens and a positive integer lifetime. A failed renewal preserves the stored
    credentials, but Slack may already have revoked them. Record a terminal
@@ -276,7 +273,9 @@ refreshes earlier than its window.
   replacement pair on success, THEN retry once if at least one second remains.
   If no call yields a complete success, preserve the stored credentials and
   log one refresh failure. A terminal rejection on either attempt records the
-  block described in AC-20. Never save a partial pair.
+  block described in AC-20, changing only `bot_refresh_error` and
+  `bot_refresh_blocked_at`. Other failed renewals leave the row unchanged.
+  Never save a partial pair.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -356,7 +355,9 @@ values, refresh tokens or key material, only the team ID.
 - `slack.token.refresh_failed`: team ID, path, error type and Slack error code when
   available. Include `http_status` for non-200 API errors and
   `connection_error_type` for DNS, TLS and proxy failures, never the exception
-  message. Ambiguous failures include the reason for the final attempt.
+  message. If a proxy rejects the tunnel request, include its numeric
+  `proxy_status` separately from Slack’s HTTP status. Ambiguous failures
+  include the reason for the final attempt.
   When the deadline prevents a retry, retain the first attempt's reason and
   Slack code, if present, and include `retry_skipped: insufficient_time`. `path` is
   `save_bot_locked` when the database rejects the write or commit of an
