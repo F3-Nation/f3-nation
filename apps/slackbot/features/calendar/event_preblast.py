@@ -966,7 +966,35 @@ def _preblast_plain_text(blocks: list[dict[str, Any]]) -> str:
     return text
 
 
+# Local byte budget. Slack documents metadata_too_large without specifying a threshold.
+_PREBLAST_METADATA_BUDGET = 2000
+
+
 def _send_preblast_blocks(api_call, blocks: list[dict[str, Any]], logger: Logger, **kwargs) -> tuple[Any, bool]:
+    """Keep the event ID on every post and refresh, even when the roster outgrows message metadata."""
+    metadata = kwargs.get("metadata")
+    if not metadata:
+        return _send_with_block_fallback(api_call, blocks, logger, **kwargs)
+
+    payload = metadata["event_payload"]
+    minimal = {
+        "event_type": "preblast",
+        "event_payload": {"event_instance_id": payload["event_instance_id"], "live_qs": True},
+    }
+    if len(json.dumps(metadata).encode()) > _PREBLAST_METADATA_BUDGET:
+        # HC checks already read live attendance. Never send a partial list of authorized leaders.
+        metadata = {**metadata, "event_payload": {k: v for k, v in payload.items() if k != "attendees"}}
+        kwargs["metadata"] = metadata if len(json.dumps(metadata).encode()) <= _PREBLAST_METADATA_BUDGET else minimal
+    try:
+        return _send_with_block_fallback(api_call, blocks, logger, **kwargs)
+    except SlackApiError as exc:
+        if exc.response.get("error") != "metadata_too_large" or kwargs["metadata"] == minimal:
+            raise
+        kwargs["metadata"] = minimal
+        return _send_with_block_fallback(api_call, blocks, logger, **kwargs)
+
+
+def _send_with_block_fallback(api_call, blocks: list[dict[str, Any]], logger: Logger, **kwargs) -> tuple[Any, bool]:
     """Post or update a preblast message, degrading when Slack rejects its blocks.
 
     On a block rejection this retries once without the photo, which keeps the message's
@@ -1443,6 +1471,58 @@ def send_preblast(
 # ---------------------------------------------------------------------------
 
 
+def _attendance_list(mentions: list[str], limit: int) -> str:
+    full = " ".join(mentions)
+    if len(full) <= limit:
+        return full
+
+    shown = ""
+    omitted = len(mentions)
+    for mention in mentions:
+        candidate = f"{shown} {mention}" if shown else mention
+        if len(candidate) + len(f" and {omitted - 1} more") <= limit:
+            shown = candidate
+            omitted -= 1
+    return f"{shown} and {omitted} more" if shown else f"{omitted} more"
+
+
+def _preblast_details(event: EventInstanceData, channel_links: bool, limit: int | None = None) -> str:
+    def field(value: str) -> str:
+        if limit and len(value) > limit:
+            value = value[: limit - 1] + "…"
+        return escape_mrkdwn(value)
+
+    org_meta = event.org_meta or (event.meta or {}).get("org_meta") or {}
+    channel = org_meta.get("slack_channel_id")
+    if _valid_channel(channel) and len(channel) <= 90:
+        location_display = (
+            f"<#{channel}>" if channel_links else field(event.org_name or "a channel in that region's Slack")
+        )
+    else:
+        location_display = field(event.org_name or "Unknown AO")
+    if event.location_name:
+        loc_name = field(event.location_name)
+        if event.location_latitude and event.location_longitude:
+            location_display += (
+                f" - <https://www.google.com/maps/search/?api=1&"
+                f"query={event.location_latitude},{event.location_longitude}|{loc_name}>"
+            )
+        elif location_display:
+            location_display += f" - {loc_name}"
+
+    event_type_display = " / ".join(event.event_type_names) if event.event_type_names else "TBD"
+    event_tag_display = ", ".join(event.event_tag_names) if event.event_tag_names else None
+
+    return (
+        f"*Preblast: {field(event.name or '')}*"
+        f"\n*Date:* {event.start_date.strftime('%A, %B %d') if event.start_date else 'TBD'}"
+        f"\n*Time:* {field(event.start_time or 'TBD')}"
+        f"\n*Where:* {location_display}"
+        f"\n*Event Type:* {field(event_type_display)}"
+        + (f"\n*Event Tag:* {field(event_tag_display)}" if event_tag_display else "")
+    )
+
+
 def build_preblast_info(
     body: dict = None,
     client: WebClient = None,
@@ -1450,6 +1530,7 @@ def build_preblast_info(
     context: dict = None,
     region_record: SlackSettings = None,
     event_instance_id: int = None,
+    channel_links: bool = True,
 ) -> PreblastInfo:
     """Build preblast info using API services instead of DbManager."""
     logger = logger or logging.getLogger(__name__)
@@ -1502,7 +1583,6 @@ def build_preblast_info(
     # Build Q list with Slack mentions
     q_attendance = [att for att in attendance_data if att.attendance_type in LEADER_ATTENDANCE_TYPES]
     q_mentions = [_format_attendance_user(att, attendance_slack_dict) for att in q_attendance]
-    q_list = " ".join(q_mentions) if q_mentions else "Open!"
     if not q_attendance:
         action_blocks.append(
             {
@@ -1545,43 +1625,24 @@ def build_preblast_info(
 
     # Build HC list with Slack mentions
     hc_mentions = [_format_attendance_user(att, attendance_slack_dict) for att in attendance_data]
-    hc_list = " ".join(hc_mentions) if hc_mentions else "None"
     hc_count = len({att.user_id for att in attendance_data})
 
-    # Build location display with channel link and maps link
-    location_display = ""
-    org_meta = event.org_meta or (event.meta or {}).get("org_meta") or {}
-    if org_meta.get("slack_channel_id"):
-        location_display += f"<#{org_meta['slack_channel_id']}>"
-    elif event.org_name:
-        location_display += event.org_name
-    else:
-        location_display += "Unknown AO"
-    if event.location_name:
-        loc_name = event.location_name
-        if event.location_latitude and event.location_longitude:
-            location_display += (
-                f" - <https://www.google.com/maps/search/?api=1&"
-                f"query={event.location_latitude},{event.location_longitude}|{loc_name}>"
-            )
-        elif location_display:
-            location_display += f" - {loc_name}"
-
-    # Build event details string
-    event_type_display = " / ".join(event.event_type_names) if event.event_type_names else "TBD"
-    event_tag_display = ", ".join(event.event_tag_names) if event.event_tag_names else None
-
-    event_details = (
-        f"*Preblast: {escape_mrkdwn(event.name or '')}*"
-        f"\n*Date:* {event.start_date.strftime('%A, %B %d') if event.start_date else 'TBD'}"
-        f"\n*Time:* {event.start_time or 'TBD'}"
-        f"\n*Where:* {location_display or 'TBD'}"
-        f"\n*Event Type:* {event_type_display}"
-        + (f"\n*Event Tag:* {event_tag_display}" if event_tag_display else "")
-        + f"\n*Q:* {q_list}"
-        + f"\n*HC Count:* {hc_count}"
-        + f"\n*HCs:* {hc_list}"
-    )
+    q_header = "\n*Q:* "
+    hc_header = f"\n*HC Count:* {hc_count}\n*HCs:* "
+    q_min = min(len(" ".join(q_mentions)), len(f"{len(q_mentions)} more")) if q_mentions else len("Open!")
+    hc_min = min(len(" ".join(hc_mentions)), len(f"{len(hc_mentions)} more")) if hc_mentions else len("None")
+    available = 3000 - len(q_header) - len(hc_header)
+    details_limit = available - q_min - hc_min
+    event_details = _preblast_details(event, channel_links)
+    if len(event_details) > details_limit:
+        event_details = _preblast_details(event, channel_links, limit=200)
+        # An ampersand expands to five characters in mrkdwn.
+        if len(event_details) > details_limit:
+            event_details = _preblast_details(event, channel_links, limit=90)
+    available -= len(event_details)
+    q_list = _attendance_list(q_mentions, available - hc_min) if q_mentions else "Open!"
+    hc_list = _attendance_list(hc_mentions, available - len(q_list)) if hc_mentions else "None"
+    event_details += q_header + q_list + hc_header + hc_list
 
     # Fallback sequence for preblast: rich text, plaintext, region default, global default
     if event.preblast_rich and isinstance(event.preblast_rich, dict):
@@ -1680,6 +1741,8 @@ def route_preblast_overflow_action(
             admin_users = get_admin_users(region_record.org_id, slack_team_id=region_record.team_id)
             aoq_users = get_aoq_users(region_record.org_id)
             user_can_edit = any(u[0].id == user_id for u in admin_users) or any(u.id == user_id for u in aoq_users)
+            if not user_can_edit and safe_get(metadata, "live_qs") is True:
+                user_can_edit = _user_is_q(int(action_value.split("_")[-1]), user_id)
         if user_can_edit:
             body["actions"][0]["action_id"] = "Edit Preblast"
             body["actions"][0]["value"] = "Edit Preblast"
@@ -2046,7 +2109,11 @@ def handle_event_preblast_action(
             else:
                 admin_users = get_admin_users(region_record.org_id, slack_team_id=region_record.team_id)
                 user_is_admin = any(u[0].id == user_id for u in admin_users)
-            if (user_id in (safe_get(metadata, "qs") or [])) or user_is_admin:
+            if (
+                user_is_admin
+                or user_id in (safe_get(metadata, "qs") or [])
+                or (safe_get(metadata, "live_qs") is True and _user_is_q(event_instance_id, user_id))
+            ):
                 build_event_preblast_form(
                     body,
                     client,

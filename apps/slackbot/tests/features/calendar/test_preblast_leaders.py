@@ -10,12 +10,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from f3_data_models.models import Attendance_Type
+from slack_sdk.errors import SlackApiError
 
 from application.attendance import AttendanceData
 from application.event_instance import EventInstanceData
 from application.preblast import PostMode, PreblastPostDecision
 from application.preblast.service import PreblastService
 from features.calendar import event_preblast
+from features.calendar.other_region_preblast import foreign_references_as_text
 from utilities.slack import actions
 
 EVENT_ID = 42
@@ -125,6 +127,35 @@ def test_hc_refresh_records_the_leaders(members, qs):
     assert client.chat_update.call_args.kwargs["metadata"]["event_payload"]["qs"] == qs
 
 
+@pytest.mark.parametrize("update", [False, True])
+@pytest.mark.parametrize("many_leaders", [False, True])
+def test_large_preblast_metadata_keeps_event_and_complete_leader_lookup(update, many_leaders):
+    members = WITH_LEADERS + [
+        (n, Attendance_Type.co_q if many_leaders else Attendance_Type.pax) for n in range(1000, 2000)
+    ]
+    blocks, payload = event_preblast._editor_content(_info(members), EVENT_ID)
+    api = MagicMock()
+    kwargs = {"ts": "1761800000.000100"} if update else {}
+    event_preblast._send_preblast_blocks(
+        api, blocks, MagicMock(), metadata={"event_type": "preblast", "event_payload": payload}, **kwargs
+    )
+    sent = api.call_args.kwargs
+    assert sent["blocks"] == blocks
+    expected = {"live_qs": True} if many_leaders else {"qs": [CO_Q_USER, Q_USER]}
+    assert sent["metadata"]["event_payload"] == {"event_instance_id": EVENT_ID, **expected}
+
+
+def test_metadata_rejection_retries_once_with_buttons_and_event_id():
+    api = MagicMock(side_effect=[SlackApiError("rejected", {"error": "metadata_too_large"}), {"ok": True}])
+    blocks, payload = event_preblast._editor_content(_info(WITH_LEADERS), EVENT_ID)
+    event_preblast._send_preblast_blocks(
+        api, blocks, MagicMock(), metadata={"event_type": "preblast", "event_payload": payload}
+    )
+    assert api.call_count == 2
+    assert api.call_args.kwargs["blocks"] == blocks
+    assert api.call_args.kwargs["metadata"]["event_payload"] == {"event_instance_id": EVENT_ID, "live_qs": True}
+
+
 def test_build_and_show_preblast_form_prefills_only_co_qs():
     build_form = MagicMock(return_value=MagicMock())
 
@@ -206,6 +237,162 @@ def test_build_preblast_info_filters_leaders_for_q_line_and_actions(viewer, expe
     assert f"*HCs:* <@{SLACK_IDS[PAX_USER]}> <@{SLACK_IDS[CO_Q_USER]}> <@{SLACK_IDS[Q_USER]}>" in lines
     assert info.user_is_q is expected_is_q
     assert [block["action_id"] for block in info.action_blocks] == expected_actions
+
+
+def _preblast_with_attendance(attendance, slack_users, *, event=None, channel_links=True):
+    with (
+        patch.object(event_preblast, "_build_event_instance_service") as evt_svc,
+        patch.object(event_preblast, "_build_attendance_service") as att_svc,
+        patch("f3_data_models.utils.DbManager.find_records", return_value=slack_users),
+    ):
+        evt_svc.return_value.get_by_id.return_value = event or _info([]).event_record
+        att_svc.return_value.get_planned_for_event_instance.return_value = attendance
+        return event_preblast.build_preblast_info(
+            region_record=MagicMock(team_id="T1", preblast_moleskin_template=None),
+            event_instance_id=EVENT_ID,
+            channel_links=channel_links,
+        )
+
+
+@pytest.mark.parametrize("extra", [0, 1, 100])
+def test_preblast_keeps_short_mentions_at_section_limit(extra):
+    attendance = [
+        AttendanceData(id=1, event_instance_id=EVENT_ID, user_id=1, attendance_type=Attendance_Type.q, f3_name="A")
+    ]
+    original = _preblast_with_attendance(attendance, []).preblast_blocks[0]["text"]["text"]
+    padding = 3000 - len(original) + extra
+    event = _info([]).event_record
+    event.name += "x" * padding
+    text = _preblast_with_attendance(attendance, [], event=event).preblast_blocks[0]["text"]["text"]
+
+    assert len(text) <= 3000
+    assert text.endswith("*Q:* @A\n*HC Count:* 1\n*HCs:* @A")
+    details = text.split("\n*Q:* ")[0]
+    if extra == 0:
+        assert len(text) == 3000
+        assert "…" not in details
+    else:
+        assert "…*" in details
+
+
+def test_long_preblast_name_keeps_event_details():
+    event = _info([]).event_record
+    event.name = "x" * 3000
+    text = _preblast_with_attendance([], [], event=event).preblast_blocks[0]["text"]["text"]
+
+    assert len(text) <= 3000
+    assert "…*\n*Date:* Monday, November 02\n*Time:* 0530\n*Where:* Unknown AO" in text
+
+
+def test_long_preblast_fields_keep_complete_escapes_and_map_link():
+    event = _info([]).event_record
+    event.name = event.org_name = event.location_name = "&" * 3000
+    event.event_type_names = event.event_tag_names = ["&" * 3000]
+    event.location_latitude, event.location_longitude = 35.5, -80.5
+    text = _preblast_with_attendance([], [], event=event).preblast_blocks[0]["text"]["text"]
+
+    assert len(text) <= 3000
+    assert "query=35.5,-80.5|&amp;" in text
+    assert "…>\n*Event Type:* &amp;" in text
+    assert "…\n*Event Tag:* &amp;" in text
+    assert text.count("…") == 5
+    assert "&" not in text.replace("&amp;", "").replace("&query=", "")
+
+
+def _large_roster():
+    users = [SimpleNamespace(user_id=n, slack_id=f"U{n:010d}") for n in range(1, 206)]
+    attendance = [
+        AttendanceData(id=u.user_id, event_instance_id=EVENT_ID, user_id=u.user_id, attendance_type=Attendance_Type.pax)
+        for u in users
+    ]
+    return attendance, users
+
+
+@pytest.mark.parametrize(
+    ("ao_name", "expected"),
+    [("Parks & Trails " * 4, "Parks &amp; Trails " * 4), (None, "a channel in that region's Slack")],
+)
+def test_large_preblast_in_another_region_fits_after_channel_conversion(ao_name, expected):
+    event = _info([]).event_record
+    event.org_meta = {"slack_channel_id": "C123456"}
+    event.org_name = ao_name
+    info = _preblast_with_attendance(*_large_roster(), event=event, channel_links=False)
+    blocks = foreign_references_as_text(info.preblast_blocks, "T2", event.org_name)
+    text = blocks[0]["text"]["text"]
+
+    assert len(text) <= 3000
+    assert f"*Where:* {expected}" in text
+    assert text == info.preblast_blocks[0]["text"]["text"]
+
+
+def test_large_preblast_skips_long_name_and_keeps_later_mention():
+    attendance, users = _large_roster()
+    attendance[0].f3_name = "&" * 200
+    event = _info([]).event_record
+    event.name = "x" * 2800
+    text = _preblast_with_attendance(attendance, users[1:], event=event).preblast_blocks[0]["text"]["text"]
+    assert len(text) <= 3000
+    shown, omitted = text.split("*HCs:* ")[1].split(" and ")
+    assert shown.startswith("<@U0000000002>")
+    assert omitted == f"{205 - len(shown.split())} more"
+
+
+@pytest.mark.parametrize("channel", ["C" + "X" * 3000, "C123><!channel"])
+def test_bad_ao_channel_uses_escaped_name_and_preserves_map(channel):
+    event = _info([]).event_record
+    event.meta = {"preblast_channel_id": "C_POST"}
+    event.org_meta = {"slack_channel_id": channel}
+    event.org_name = "Parks & Trails"
+    event.location_name = "Park"
+    event.location_latitude, event.location_longitude = 35.5, -80.5
+    text = _preblast_with_attendance(*_large_roster(), event=event).preblast_blocks[0]["text"]["text"]
+    assert len(text) <= 3000
+    assert "*Where:* Parks &amp; Trails - <https://www.google.com/maps/search/?api=1&query=35.5,-80.5|Park>" in text
+
+
+def test_large_preblast_keeps_whole_mentions_count_and_buttons():
+    attendance, users = _large_roster()
+    info = _preblast_with_attendance(attendance, users)
+
+    text = info.preblast_blocks[0]["text"]["text"]
+    details = _preblast_with_attendance([], []).preblast_blocks[0]["text"]["text"].split("\n*Q:* ")[0]
+    assert "…" not in details
+    assert text.startswith(f"{details}\n*Q:* ")
+    assert len(text) <= 3000
+    assert "*Q:* Open!\n*HC Count:* 205" in text
+    shown, omitted = text.split("*HCs:* ")[1].split(" and ")
+    mentions = shown.split()
+    assert mentions == [f"<@{u.slack_id}>" for u in users[: len(mentions)]]
+    assert omitted == f"{205 - len(mentions)} more"
+    assert [block["action_id"] for block in info.action_blocks] == [
+        actions.EVENT_PREBLAST_TAKE_Q,
+        actions.EVENT_PREBLAST_HC,
+    ]
+
+
+@pytest.mark.parametrize("count", [2, 4])
+def test_preblast_limits_long_escaped_names_on_both_q_and_hc_lines(count):
+    attendance = [
+        AttendanceData(
+            id=n,
+            event_instance_id=EVENT_ID,
+            user_id=n,
+            attendance_type=Attendance_Type.q if n == 1 else Attendance_Type.co_q,
+            f3_name="&" * 200,
+        )
+        for n in range(1, count + 1)
+    ]
+    info = _preblast_with_attendance(attendance, [])
+
+    text = info.preblast_blocks[0]["text"]["text"]
+    details = _preblast_with_attendance([], []).preblast_blocks[0]["text"]["text"].split("\n*Q:* ")[0]
+    assert "…" not in details
+    assert text.startswith(f"{details}\n*Q:* ")
+    assert len(text) <= 3000
+    name = "@" + "&amp;" * 200
+    q_list = f"{name} {name}" + (" and 2 more" if count == 4 else "")
+    assert text.endswith(f"*Q:* {q_list}\n*HC Count:* {count}\n*HCs:* {count} more")
+    assert len(info.attendance_records) == count
 
 
 @pytest.mark.parametrize("member", [True, False])

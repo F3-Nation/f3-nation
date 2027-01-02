@@ -2062,6 +2062,7 @@ def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(broo
 
     home.build_event_preblast_form.assert_not_called()
     args = brook_event.build_preblast_info.call_args.args
+    assert brook_event.build_preblast_info.call_args.kwargs["channel_links"] is False
     # Mentions resolve against the viewer's workspace; an unwritten preblast shows Brook's template, not the viewer's.
     assert (args[0], args[4].team_id, args[4].preblast_moleskin_template) == (None, "T_TEST", {"brook": "template"})
     assert region_record.preblast_moleskin_template == {"home": "template"}

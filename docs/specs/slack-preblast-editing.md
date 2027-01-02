@@ -118,6 +118,19 @@ attendance while respecting Slack's presentation limits.
   button label longer than 75 characters WHEN the Q runs `/preblast` THEN the
   picker opens and that button shows the first 74 characters and an ellipsis.
   The button still opens the same event. `/backblast` does the same for past Qs.
+- **AC-18** — GIVEN a preblast with a long summary or roster WHEN Slackbot
+  builds the section THEN it fits within 3,000 characters. For viewers in
+  another region, Slackbot counts the AO name or fallback text in place of
+  the channel link. It shortens long fields with an ellipsis only when the
+  details leave too little room for the shortest form of both lists. The date,
+  time, place and complete map link remain visible. The Q list gets space
+  first, reserving room for the HC list. Each list shows whole names followed
+  by "and N more" if names are omitted, or "N more" if none fit. The HC count,
+  buttons and saved attendance stay unchanged. Skip names that cannot fit
+  and try later names in roster order. Use the escaped AO name for malformed
+  or oversized channel links. Posts and updates keep the event ID when
+  metadata is too large. Omit the attendee list first. If the complete leader
+  list cannot be sent, check planned Q and Co-Q attendance on edit.
 
 ## 5. Roles & authorization (RBAC)
 
