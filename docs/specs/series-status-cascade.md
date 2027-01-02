@@ -83,12 +83,10 @@ hard-deleting or regenerating instances.
   exception takes the series' value for each changed field, even where it had
   drifted from the series, and keeps its own value for every field the edit
   didn't change. Start and end time count as one field: when either changes,
-  both are written, so a drifted date can't end before it starts. Drift in an
-  unchanged time, location, name, description or AO is fixed by
-  `pnpm db:repair:series-drift --apply` (with `--all-series` for a series no
-  approved map update request names), not by a series save. Without
-  `--skip-event-types`, that repair also gives every non-closed date the
-  series' event types, which would undo the per-date types AC-14 keeps.
+  both are written, so a drifted date can't end before it starts. The [drift repair](../../packages/api/src/scripts/series-drift-repair.ts)
+  can reconcile unchanged fields and event types on unprotected dates. Without
+  `--skip-event-types` it replaces an unprotected date's own event types, which
+  AC-14 otherwise keeps. It never moves an existing workout to another AO.
 - **AC-13** — GIVEN the same edit THEN whichever of `isPrivate`, `orgId`,
   `highlight` and `meta` it writes go to every instance dated today or later,
   exception or not; a series made private hides every date.
@@ -138,6 +136,30 @@ hard-deleting or regenerating instances.
   Reactivation of a linked workout requires both organization chains and
   the series to be active and the date to fall on or before any cutoff.
   Do not infer unrecorded historical slots.
+
+### Drift repair safeguards
+
+- Preview and apply hold a candidate instead of updating or deactivating it
+  when it has an exception, a reserved original date, a different host AO,
+  planned or actual attendance (including Q and Co-Q), positive PAX or FNG
+  counts, or a preblast or backblast (including rich content or a timestamp).
+  This applies to inactive series and broad scans too. Report one reason per
+  held workout and group counts by series, reason and withheld action, even
+  when nothing can be written.
+- If a series needs new dates and an off-schedule workout must stay active,
+  skip both the new dates and all off-schedule deactivations for that series.
+  Flag the reschedule for manual review so a replacement cannot overlap a
+  protected workout. An active exception on the old schedule blocks the swap
+  unless it marks a closure. Report otherwise unprotected field updates on
+  retained off-schedule workouts as held, not as changes to apply.
+  When no dates are being added, an earlier end date can
+  still deactivate unprotected workouts.
+- A moved workout occupies both its scheduled and actual dates. Do not
+  regenerate a reserved date, even when the workout moved into the past.
+- Apply locks the affected series and workouts before checking the plan again.
+  A changed destination AO for a new date, a newly protected workout or a
+  changed list of actions aborts the transaction. These safeguards apply to
+  the operator tool, not to intentional series reactivation.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -193,3 +215,16 @@ rolls back the entire edit. Only restoration requires active hosts.
 ## 8. Observability
 
 - No new events or metrics.
+
+### Repair rollback
+
+A failed transaction leaves no repair writes. After a commit, identify the
+affected workouts in both `public_history.event_instances` and
+`public_history.event_instances_x_event_types`. Filter by the
+`series-drift-repair` source and the run's `changed_at` transaction timestamp.
+A type-only change may appear only in link history. Compare each history row's `old_row` and `new_row`
+with the workout's current values and event type links. Review later edits and new activity before
+restoring only the affected fields, cutoff markers and links in a separately
+approved transaction. Do not delete generated workouts with activity or
+reactivate a whole series to undo individual changes. Verify the resulting
+schedule and attendance against the reviewed records.
