@@ -34,7 +34,7 @@ expect() {
 # --- runner.sh refuses to run anywhere but a GitHub-hosted machine
 on_github() { env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted PR=7 SHA="$sha" "$@"; }
 runner="$script_dir/runner.sh"
-for cmd in node init run "setup /tmp/x" "serve /tmp/x map" "psql /tmp/x" "stop /tmp/x map"; do
+for cmd in node init run "setup /tmp/x" "serve /tmp/x map" "psql /tmp/x" "stop /tmp/x map" "slackbot /tmp/x"; do
   # shellcheck disable=SC2086 # a command and its arguments
   expect "runner $cmd on a computer" 1 "never on a person's computer" \
     env -u GITHUB_ACTIONS -u RUNNER_ENVIRONMENT bash "$runner" $cmd
@@ -138,9 +138,9 @@ echo 'check("a", () => {}); // "quotes" $HOME `id`' >"$tmp_dir/plan.mjs"
 answer pull "{\"head\":{\"sha\":\"$sha\"}}"
 answer dispatch '{"workflow_run_id":123}'
 runs_json 1
-expect "start" 0 "RUN_ID=123" sandbox start 7 "$sha" "$tmp_dir/plan.mjs" --browsers "chromium webkit" --maps
+expect "start" 0 "RUN_ID=123" sandbox start 7 "$sha" "$tmp_dir/plan.mjs" --browsers "chromium webkit" --maps --python
 jq -e --rawfile plan "$tmp_dir/plan.mjs" --arg sha "$sha" \
-  '. == {ref: "main", inputs: {pr: "7", sha: $sha, checks: $plan, browsers: "chromium webkit", maps: "true", at_base: "false"}}' \
+  '. == {ref: "main", inputs: {pr: "7", sha: $sha, checks: $plan, browsers: "chromium webkit", maps: "true", at_base: "false", python: "true"}}' \
   "$GH_DIR/sent.json" >/dev/null || fail "start sent $(cat "$GH_DIR/sent.json")"
 
 : >"$GH_DIR/calls"
@@ -598,7 +598,125 @@ JS
 expect "roles" 0 "FAIL a misspelled role: a@f3nation.test didn't get the 'edtior' role" checks
 report_is '[.checks[].status] == ["pass", "fail", "pass"]' "roles"
 
-python3 "$script_dir/sandbox-results.test.py" >"$tmp_dir/py.log" 2>&1 || fail "sandbox-results: $(cat "$tmp_dir/py.log")"
+# A stand-in for runner.sh that keeps the request the bot was sent, and answers with $ANSWER.
+cat >"$PRT_RUNNER" <<'STUB'
+[ "$1" = slackbot ] || exit 1
+cat >"$SENT"
+[ "$ANSWER" != hangs ] || sleep 60
+echo "$ANSWER"
+STUB
+export SENT="$tmp_dir/sent.json" ANSWER='{"window":{"id":"V1"},"windows":[{"id":"V1"}],"unanswered":[],"finished":true}'
+jq '.servers = [{app: "api", mode: "dev"}]' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
+# bot <what to pass to slackbot()>
+bot() {
+  cat >"$run_dir/checks/plan.mjs" <<JS
+import { check, note, slackbot } from "./sandbox-checks.mjs";
+const button = (value) => ({ type: "button", action_id: "open_" + value, value });
+const window = { id: "V1", blocks: [{ type: "section", block_id: "b", accessory: button("7") }, { type: "actions", elements: [button("8"), button("8")] }] };
+check("bot", () => note(slackbot({ team: "T1", user: "U1", ...$1 }).window.id));
+check("next", () => {});
+JS
+  checks
+}
+expect "a slash command" 0 "PASS bot" bot '{ command: "/help" }'
+report_is '.checks[0].notes == ["V1"]' "a slash command"
+jq -e '.team == "T1" and .fields.command == "/help" and .fields.user_id == "U1" and .fields.team_id == "T1" and .windows == []' "$SENT" >/dev/null || fail "a slash command sent $(cat "$SENT")"
+for click in 7 '"open_7"'; do
+  expect "a click on $click" 0 "PASS bot" bot "{ window, click: $click }"
+  jq -e '(.fields.payload | fromjson) as $p | [.windows[].id] == ["V1"] and $p.type == "block_actions" and $p.view.id == "V1" and $p.user.id == "U1"
+    and $p.actions == [{type: "button", action_id: "open_7", value: "7", block_id: "b"}]' "$SENT" >/dev/null || fail "a click on $click sent $(cat "$SENT")"
+done
+expect "a click that fits two buttons" 0 'FAIL bot: 2 buttons have the value or action id "8"' bot '{ window, click: 8 }'
+expect "a click on no button" 0 'FAIL bot: 0 buttons have' bot '{ window, click: 9 }'
+expect "a request that asks for nothing" 0 "FAIL bot: slackbot needs a command" bot '{ window }'
+expect "a payload of its own" 0 "PASS bot" bot '{ payload: { type: "view_submission", view: { id: "V9" } } }'
+jq -e '(.fields.payload | fromjson) as $p | [.windows[].id] == ["V9"] and $p.type == "view_submission" and $p.team.id == "T1"' "$SENT" >/dev/null || fail "a payload sent $(cat "$SENT")"
+ANSWER=hangs SANDBOX_CHECK_SECONDS=1 expect "a bot that never ends" 1 "FAIL bot: slackbot didn't finish in time" bot '{ command: "/help" }'
+report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a bot that never ends"
+ANSWER="$(jq -c '.unanswered = ["POST /v1/save"]' <<<"$ANSWER")" expect "a bot whose request got no answer" 1 "PASS bot" bot '{ command: "/help" }'
+report_is '(.complete | not) and (.checks | length) == 1 and .checks[0].notes == ["V1"] and (.error | contains("may still be running: POST /v1/save"))' "a bot whose request got no answer"
+ANSWER="$(jq -c '.finished = false' <<<"$ANSWER")" expect "a bot that ran out of time" 1 "FAIL bot: the bot was still working" bot '{ command: "/help" }'
+report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a bot that ran out of time"
+
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { check, slackbot } from "./sandbox-checks.mjs";
+check("bot", () => {
+  const { window: view } = slackbot({ team: "T1", user: "U1", command: "/form" });
+  slackbot({ team: "T1", user: "U1", payload: { type: "view_submission", view: { ...view, typed: true } } });
+});
+JS
+ANSWER='{"window":{"id":"V2"},"windows":[{"id":"V1"},{"id":"V2"}],"unanswered":[],"finished":true}' \
+  expect "a form above another window" 0 "PASS bot" checks
+jq -e '.windows == [{id: "V1"}, {id: "V2", typed: true}]' "$SENT" >/dev/null || fail "a form above another window sent $(cat "$SENT")"
+
+# withoutChange, on a repository with one changed, one added and one deleted file.
+repo="$tmp_dir/repo/wt"
+mkdir -p "$repo/app/[id]"
+cp -R "$run_dir/checks" "$tmp_dir/repo/"
+git_in_repo() { git -C "$repo" -c user.name=test -c user.email=test@f3nation.test -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"; }
+git_in_repo init -q
+echo old >"$repo/bot.py"; echo old >"$repo/app/[id]/page.tsx"; echo same >"$repo/same.py"; echo gone >"$repo/gone.py"
+echo 'word = "old"' >"$repo/word.py"; echo __pycache__ >"$repo/.gitignore"
+git_in_repo add -A && git_in_repo commit -qm before
+echo new >"$repo/bot.py"; echo new >"$repo/app/[id]/page.tsx"; echo new >"$repo/added.py"; rm "$repo/gone.py"
+echo 'word = "new"' >"$repo/word.py"
+git_in_repo add -A && git_in_repo commit -qm after
+jq -n --arg wt "$repo" --arg before "$(git_in_repo rev-parse HEAD~1)" --arg after "$(git_in_repo rev-parse HEAD)" \
+  '{pr: 7, wt: $wt, merge_base: $before, tested_sha: $after, servers: [{app: "map"}], ports: {}}' >"$tmp_dir/repo/state.json"
+cat >"$PRT_RUNNER" <<'STUB'
+echo "$1 ${*:3}" >>"$CALLS"
+[ "$HOW" != stays ]
+STUB
+cat >"$tmp_dir/repo/checks/plan.mjs" <<'JS'
+import fs from "node:fs";
+import { assert, check, note, withoutChange } from "./sandbox-checks.mjs";
+const wt = new URL("../wt/", import.meta.url);
+const read = (name) => fs.existsSync(new URL(name, wt)) ? fs.readFileSync(new URL(name, wt), "utf8").trim() : "none";
+const all = () => ["bot.py", "added.py", "gone.py", "app/[id]/page.tsx"].map(read).join();
+const python = ["bot.py", "added.py", "gone.py"];
+check("python", async () => { note(await withoutChange(python, all)); note(all()); });
+check("a page", async () => { await withoutChange("app/[id]/page.tsx", () => note(all())); note(all()); });
+check("throws", () => withoutChange("bot.py", () => assert(false, "it fails without the change")));
+check("runs out of time", () => withoutChange("bot.py", () => new Promise(() => {})));
+check("after those", () => note(all()));
+check("unchanged", () => withoutChange("same.py", () => {}));
+JS
+: >"$CALLS"
+undone() { RESULTS="$run_dir/results" node "$tmp_dir/repo/checks/sandbox-checks.mjs"; }
+SANDBOX_CHECK_SECONDS=2 expect "withoutChange" 0 "FAIL unchanged: the pull request doesn't change same.py" undone
+report_is '[.checks[].notes] == [["old,none,gone,new", "new,new,none,new"], ["new,new,none,old", "new,new,none,new"], [], [], ["new,new,none,new"], []]' "withoutChange"
+report_is '[.checks[].status] == ["pass", "pass", "fail", "fail", "pass", "fail"] and .checks[2].error == "it fails without the change"' "withoutChange"
+[ "$(cat "$CALLS")" = "stop map
+stop map" ] || fail "withoutChange stopped: $(cat "$CALLS")"
+cat >"$tmp_dir/repo/checks/plan.mjs" <<'JS'
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { check, note, withoutChange } from "./sandbox-checks.mjs";
+const cwd = fileURLToPath(new URL("../wt/", import.meta.url));
+const env = { ...process.env, PYTHONDONTWRITEBYTECODE: "" };
+const code = "import sys; sys.pycache_prefix = None; import word; print(word.word)";
+const word = () => {
+  // As if the file always changed within the same second.
+  fs.utimesSync(`${cwd}word.py`, 1700000000, 1700000000);
+  note(execFileSync("python3", ["-c", code], { cwd, env, encoding: "utf8" }).trim());
+};
+check("an import", async () => { word(); await withoutChange("word.py", word); word(); });
+JS
+expect "an import without the change" 0 "PASS an import" undone
+report_is '.checks[0].notes == ["new", "old", "new"]' "an import without the change"
+[ -z "$(git_in_repo status --porcelain)" ] || fail "withoutChange left: $(git_in_repo status --porcelain)"
+cat >"$tmp_dir/repo/checks/plan.mjs" <<'JS'
+import { check, withoutChange } from "./sandbox-checks.mjs";
+check("a page", () => withoutChange("app/[id]/page.tsx", () => {}));
+check("next", () => {});
+JS
+HOW=stays expect "withoutChange with an app that can't be stopped" 1 "FAIL a page: stop failed" undone
+report_is '(.complete | not) and (.checks | length) == 1' "withoutChange with an app that can't be stopped"
+
+for name in results slackbot; do
+  python3 "$script_dir/sandbox-$name.test.py" >"$tmp_dir/py.log" 2>&1 || fail "sandbox-$name: $(cat "$tmp_dir/py.log")"
+done
 
 # --- the workflow's safety settings. Its comments, input descriptions and steps may change freely.
 # Every other line must be exactly as listed, so a new trigger, job, permission or override fails.
@@ -621,6 +739,7 @@ on:
       browsers:
       maps:
       at_base:
+      python:
 permissions: {}
 cache-mode: none
 concurrency:
@@ -670,6 +789,9 @@ workflow_problems() {
   grep -qF 'sandbox.sh allow "$GITHUB_RUN_ID" "$PR" "$SHA"' <<<"$(grep -A1 '^        run: |$' <<<"$text")" \
     || echo "the first job must check the limit of runs"
   [ -n "$pr_step" ] && ! grep -q token <<<"$pr_step" || echo "PR code must not be given a token"
+  # An action can hold a token that the workflow doesn't show, as setup-uv does by default.
+  [ "$(grep 'uses' <<<"$pr_step" | grep -vcE '^ *(- )?uses: actions/upload-artifact@[0-9a-f]{40}( #.*)?$')" = 0 ] \
+    || echo "only the step that saves the results may use an action after PR code runs"
   [ "$(grep -c '^          persist-credentials: false$' <<<"$text")" = "$(grep -c 'uses: actions/checkout@' <<<"$text")" ] \
     || echo "a checkout must not keep a token"
   save_step=$(grep -A1 -- '- name: Save results' <<<"$text")
@@ -709,6 +831,10 @@ another secret|secrets.MAPS_TEST_KEY|secrets.TURBO_TOKEN
 a second secret|          CHECKS:|          X: ${{ secrets['TURBO_TOKEN'] }}\n          CHECKS:
 every secret|          CHECKS:|          X: ${{ toJSON(secrets) }}\n          CHECKS:
 a token for PR code|          CHECKS:|          GH_TOKEN: ${{ github.token }}\n          CHECKS:
+an action after PR code|      - name: Save results|      - uses: astral-sh/setup-uv@x\n      - name: Save results
+an action named like the permitted one|uses: actions/upload-artifact@|uses: third-party-actions/upload-artifact@
+an action whose comment names the permitted one|      - name: Save results|      - uses: astral-sh/setup-uv@x # actions/upload-artifact@\n      - name: Save results
+an action that isn't pinned to a commit|uses: actions/upload-artifact@|uses: actions/upload-artifact@v7 #
 results lost on cancel|always()|!cancelled()
 a token kept in the checkout|persist-credentials: false|persist-credentials: true
 CHANGES

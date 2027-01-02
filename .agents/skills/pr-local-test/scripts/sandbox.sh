@@ -2,7 +2,7 @@
 # Tests a pull request on a throwaway GitHub machine and brings back the results. The pull
 # request's code never reaches this computer. How to write a check script: ../sandbox.md.
 #
-#   sandbox.sh start <pr> <sha> <check-script> [--browsers chromium|"chromium webkit"] [--maps] [--at-base]
+#   sandbox.sh start <pr> <sha> <check-script> [--browsers chromium|"chromium webkit"] [--maps] [--at-base] [--python]
 #   sandbox.sh wait <run-id>                      until the run ends, at most an hour
 #   sandbox.sh results <run-id> <pr> <sha> <new folder>
 #   sandbox.sh allow <run-id> <pr> <sha>          for the workflow: fails past the limit of runs
@@ -59,8 +59,8 @@ runs_for() {
 COUNTED='def counted($n): $n - ([.untested[] | select(. <= $n)] | length);'
 
 cmd_start() {
-  [ $# -ge 3 ] || die "usage: start <pr> <sha> <check-script> [--browsers <names>] [--maps] [--at-base]"
-  local pr="$1" sha="$2" script="$3" browsers=none maps=false at_base=false
+  [ $# -ge 3 ] || die "usage: start <pr> <sha> <check-script> [--browsers <names>] [--maps] [--at-base] [--python]"
+  local pr="$1" sha="$2" script="$3" browsers=none maps=false at_base=false python=false
   shift 3
   require_pr_and_sha "$pr" "$sha"
   while [ $# -gt 0 ]; do
@@ -68,6 +68,7 @@ cmd_start() {
       --browsers) [ $# -ge 2 ] || die "--browsers needs a value"; browsers="$2"; shift 2 ;;
       --maps) maps=true; shift ;;
       --at-base) at_base=true; shift ;;
+      --python) python=true; shift ;;
       *) die "unknown flag $1" ;;
     esac
   done
@@ -89,8 +90,8 @@ cmd_start() {
   [ "$used" -lt "$MAX_RUNS" ] || die "this commit already had $used runs; report the remaining checks as not tested"
 
   body=$(jq -n --arg pr "$pr" --arg sha "$sha" --rawfile checks "$script" --arg browsers "$browsers" \
-    --arg maps "$maps" --arg at_base "$at_base" \
-    '{ref: "main", inputs: {pr: $pr, sha: $sha, checks: $checks, browsers: $browsers, maps: $maps, at_base: $at_base}}')
+    --arg maps "$maps" --arg at_base "$at_base" --arg python "$python" \
+    '{ref: "main", inputs: {pr: $pr, sha: $sha, checks: $checks, browsers: $browsers, maps: $maps, at_base: $at_base, python: $python}}')
   # Before this API version, GitHub starts the run without saying which one it is.
   id=$(gh api --method POST "repos/$REPO/actions/workflows/$WORKFLOW/dispatches" \
     -H "X-GitHub-Api-Version: 2026-03-10" --input - --jq .workflow_run_id <<<"$body") \

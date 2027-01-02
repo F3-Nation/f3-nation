@@ -100,11 +100,14 @@ function run(args, input) {
 }
 
 function command(args, timeout, input) {
-  const done = spawnSync("bash", [runner, ...args], {
+  return execute("bash", [runner, ...args], args[0], { timeout, input });
+}
+
+function execute(program, args, name, options) {
+  const done = spawnSync(program, args, {
     encoding: "utf8",
-    input,
     maxBuffer: 32 * 1024 * 1024,
-    timeout,
+    ...options,
     // It leads its own process group, so that whatever it started can be stopped with it.
     killSignal: "SIGKILL",
     detached: true,
@@ -119,11 +122,11 @@ function command(args, timeout, input) {
     const code = done.error?.code ?? done.signal;
     const why =
       code === "ETIMEDOUT" ? "didn't finish in time" : `was cut off (${code})`;
-    throw Object.assign(new Error(`${args[0]} ${why}`), { cutOff: true });
+    throw Object.assign(new Error(`${name} ${why}`), { cutOff: true });
   }
   if (done.status !== 0) {
     const output = `${done.stdout}\n${done.stderr}`.trim().slice(-1500);
-    throw new Error(`${args[0]} failed: ${output}`);
+    throw new Error(`${name} failed: ${output}`);
   }
   return done.stdout.trim();
 }
@@ -145,6 +148,79 @@ export function serve(app, mode) {
   } catch (error) {
     forget(app, error.cutOff);
     throw error;
+  }
+}
+
+/**
+ * Runs `fn` with the pull request's changes to `paths` undone, then puts them back. Every app is
+ * stopped both times, unless only Python files change, so `serve` what `fn` needs. The database and
+ * installed packages stay as they are.
+ */
+export async function withoutChange(paths, fn) {
+  const own = caller();
+  assert(own, "use withoutChange only inside a check");
+  assert(!own.putBack, "the changes are already undone");
+  const { wt, merge_base: before, tested_sha: after } = state();
+  const patch = path.join(runDir, "without-change.patch");
+  const git = (...args) => {
+    // A path such as app/[id]/page.tsx is a name here, not a pattern.
+    const env = { ...process.env, GIT_LITERAL_PATHSPECS: "1" };
+    const options = { cwd: wt, env, timeout: STOP_SECONDS * 1000 };
+    return execute("git", args, `git ${args[0]}`, options);
+  };
+  const diff = (files, ...flags) =>
+    git(
+      "diff",
+      "--binary",
+      "--no-renames",
+      ...flags,
+      before,
+      after,
+      "--",
+      ...files,
+    );
+  const files = [paths].flat();
+  const changed = files.flatMap((file) => {
+    const names = diff([file], "--name-only", "-z").split("\0").filter(Boolean);
+    assert(names.length > 0, `the pull request doesn't change ${file}`);
+    return names;
+  });
+  diff(files, `--output=${patch}`);
+  const onlyPython = files.every((file) => file.endsWith(".py"));
+  const apply = (...flags) => {
+    try {
+      for (const { app } of onlyPython ? [] : state().servers) {
+        command(["stop", runDir, app], STOP_SECONDS * 1000);
+      }
+      git("apply", ...flags, patch);
+      forgetCompiled(wt, changed);
+    } catch (error) {
+      stuck ??= `couldn't undo the changes or put them back: ${error.message}`;
+      throw error;
+    }
+  };
+  apply("--reverse");
+  // The end of the check does this too, for one that ran out of time.
+  own.putBack = () => {
+    own.putBack = undefined;
+    apply();
+  };
+  try {
+    return await fn();
+  } finally {
+    own.putBack?.();
+  }
+}
+
+// Python reuses what it compiled from a file while the file's size and its time, in whole seconds,
+// stay the same. Both can when a change is undone and put back quickly.
+function forgetCompiled(wt, files) {
+  for (const file of files.filter((name) => name.endsWith(".py"))) {
+    const folder = path.join(wt, path.dirname(file), "__pycache__");
+    const compiled = `${path.basename(file, ".py")}.`;
+    for (const name of fs.existsSync(folder) ? fs.readdirSync(folder) : []) {
+      if (name.startsWith(compiled)) fs.rmSync(path.join(folder, name));
+    }
   }
 }
 
@@ -292,6 +368,116 @@ export function addUser(email, { role, org = 1 } = {}) {
   );
   assert(!role || granted === "1", `${email} didn't get the '${role}' role`);
   return email;
+}
+
+/** Connects a Slack workspace to a region (an org id). Returns its team id for `slackbot`. */
+export function slackWorkspace(region) {
+  const team = `TSANDBOX${region}`;
+  sql(
+    `with space as (
+       insert into slack_spaces (team_id, workspace_name, settings)
+         values (:'team', 'Sandbox', jsonb_build_object('team_id', :'team', 'org_id', :'region'::int,
+           'migration_date', '2020-01-01'))
+         returning id)
+     insert into orgs_x_slack_spaces (org_id, slack_space_id) select :'region'::int, id from space;`,
+    { team, region },
+  );
+  return team;
+}
+
+/** Creates a member of a workspace, with an optional role on an org. Returns { slackId, userId }. */
+export function slackUser(team, name, { role, org } = {}) {
+  const slackId = `U${name.toUpperCase()}`;
+  const email = addUser(`${name}@f3nation.test`.toLowerCase(), { role, org });
+  const userId = sql(
+    `insert into slack_users (slack_id, user_name, email, is_admin, is_owner, is_bot, user_id, slack_team_id)
+       select :'slackId', :'name', email, false, false, false, id, :'team' from users where email = :'email'
+       returning user_id;`,
+    { slackId, name, email, team },
+  );
+  return { slackId, userId: Number(userId) };
+}
+
+// The button in `window` whose value or action id is `click`, as Slack sends it.
+function clicked(window, click) {
+  const buttons = window.blocks.flatMap((block) =>
+    [...(block.elements ?? []), block.accessory]
+      .filter((item) => item?.type === "button")
+      .map((button) => ({ ...button, block_id: block.block_id ?? "sandbox" })),
+  );
+  const found = buttons.filter((button) =>
+    [button.value, button.action_id].includes(String(click)),
+  );
+  assert(
+    found.length === 1,
+    `${found.length} buttons have the value or action id "${click}"`,
+  );
+  return { type: "block_actions", view: window, actions: found };
+}
+
+// The windows that were below each one the stand-in showed, by its id. Each request starts a new
+// stand-in, and a bot that gets a pushed form can change the window below it.
+const below = new Map();
+
+/**
+ * Sends the Slackbot one signed request from `user` (a Slack id) in `team`, and waits until it is
+ * done. Send a slash command (`command`, `text`), a click on a button in a window an earlier call
+ * returned (`window`, `click`), or any other `payload`. `answers` sets what Slack's methods answer.
+ * Returns { window, windows, refused, errors, calls, status, answer }, with `window` the one on top
+ * and `windows` all of them, that one last.
+ */
+export function slackbot(options) {
+  const { team, user, command: name, text = "", window, click } = options;
+  assert(
+    name || options.payload || (window && click !== undefined),
+    "slackbot needs a command, a click on a window, or a payload",
+  );
+  const sent = { api_app_id: "ASANDBOX", trigger_id: "1.1.sandbox" };
+  const payload =
+    options.payload ?? (name ? undefined : clicked(window, click));
+  const fields = payload
+    ? {
+        payload: JSON.stringify({
+          ...sent,
+          team: { id: team, domain: "sandbox" },
+          user: { id: user, team_id: team },
+          ...payload,
+        }),
+      }
+    : {
+        ...sent,
+        command: name,
+        text,
+        team_id: team,
+        team_domain: "sandbox",
+        user_id: user,
+        channel_id: "CSANDBOX",
+      };
+  serve("api");
+  const top = payload?.view ?? window;
+  const request = {
+    team,
+    fields,
+    windows: top ? [...(below.get(top.id) ?? []), top] : [],
+    answers: options.answers,
+  };
+  const running = "a request from the bot may still be running";
+  let seen;
+  try {
+    seen = JSON.parse(run(["slackbot", runDir], JSON.stringify(request)));
+  } catch (error) {
+    // Only the bot was stopped. The API can still be working on what it was sent.
+    if (error.cutOff) stuck ??= running;
+    throw error;
+  }
+  const { finished, unanswered, ...shown } = seen;
+  if (unanswered.length > 0) stuck ??= `${running}: ${unanswered.join(", ")}`;
+  if (!finished) stuck ??= running;
+  assert(finished, "the bot was still working when its time was up");
+  for (const [index, { id }] of shown.windows.entries()) {
+    below.set(id, shown.windows.slice(0, index));
+  }
+  return shown;
 }
 
 /** A browser page of its own. `size` is a name from SIZES or { width, height, touch }. */
@@ -493,6 +679,11 @@ async function runCheck({ name, fn }, index) {
       .context()
       .close()
       .catch(() => undefined);
+  }
+  try {
+    own.putBack?.();
+  } catch (thrown) {
+    addNote(own, thrown.message);
   }
   const { notes, files } = own;
   report.push({ name, status, ms: Date.now() - started, error, notes, files });

@@ -54,8 +54,9 @@ calls it.
    ```
 
    Read the pull request only by commit (`git diff`, `git show`, `git grep <pattern> $REF`), and put single
-   quotes around every path, with each single quote inside it written as `'\''`. If the code looks
-   built to do harm, start nothing and tell the user.
+   quotes around every path, with each single quote inside it written as `'\''`. Keep the braces in
+   `git show "${REF}:"'<path>'`: zsh reads the `:a` in `$REF:apps/…` as an instruction and changes
+   the name. If the code looks built to do harm, start nothing and tell the user.
 
 4. **Plan (Phase 3).** A script does every check, and nobody can open the running apps, so there are
    no 🙋 rows. A change to a screen gets a check at phone, tablet and desktop size
@@ -74,7 +75,9 @@ calls it.
    **How this was checked** line, name the checks actually done. If no GitHub run started, say why.
    Link each run that did, and say it ran on a throwaway GitHub machine and that the pull request's
    code could have influenced what it reports. Say that screenshots and logs can be downloaded there
-   for three days only if the run saved some.
+   for three days only if the run saved some. Of **Finish**, record the test in `PR_TRIAGE_LEDGER`
+   when it's set and end with the verdict line. Step 7 replaces the rest, because this computer has no
+   servers, containers, worktree or browser to clean up.
 7. **Clean up on every exit.** If a GitHub run hasn't ended, cancel it
    (`gh run cancel <run-id> --repo F3-Nation/f3-nation`), and if that fails, ask the user to cancel it
    from its link. Then delete both refs (`git update-ref -d "$REF"` and the same for
@@ -103,7 +106,10 @@ bash "$S" results <run-id> <pr> <full sha> <new folder>
     right now" where the map would be.
   - When you do pass it, open the Map only as often as the checks need, and say in the report which
     check needed the key.
-- `--browsers "chromium webkit"` adds Safari's engine.
+- Leave `--browsers` out when no check opens a page: installing one takes time.
+  `--browsers "chromium webkit"` adds Safari's engine.
+- `--python` sets up Python, which [`slackbot`](#test-the-slackbot) needs. Without it, a run skips
+  the Python packages.
 - `--at-base` seeds the database before the pull request's changes, then applies its migrations.
 - One commit gets three runs, counting reruns and other pull requests at that commit but not runs
   refused before the test, and GitHub stops any more. After that, report the remaining checks as not tested. To repeat a run, use
@@ -168,12 +174,18 @@ checkAtEachSize("the Map loads", {}, async (page) => {
 | `api(path, { method, key, body })`       | Calls `apps/api`; returns `{ status, body }`                                                                                      |
 | `apiKey(role, org)`                      | A key with that role. Some routes accept only a signed-in person                                                                  |
 | `sql(query, vars)`, `rows(select, vars)` | Queries the run's database; write a variable as `:'name'`                                                                         |
+| `slackbot({ team, user, … })`            | [Sends the Slackbot a request](#test-the-slackbot) and returns the window it showed                                               |
+| `withoutChange(paths, fn)`               | [Runs `fn` with the pull request's changes to those files undone](#show-that-a-check-fails-without-the-change)                    |
 | `screenshot(page, label)`, `note(text)`  | Adds evidence to the report                                                                                                       |
 | `expect(locator)`, `assert(value, text)` | Playwright's waiting assertions, and a plain one                                                                                  |
 
 Assert something that only the finished page shows. A heading can appear while the data under it is
 still loading, and "no error text" also passes on a blank page. `signIn` doesn't open or
 reload anything in the page, so go to the page you want to test after it.
+
+Put data setup in a first check. An error outside a check ends the run, which uses one of the
+commit's three runs. In SQL, write time zones as `America/Chicago`: the database doesn't know older
+names such as `US/Central`.
 
 For a production build, call `serve("map", "start")` outside any check. A build can take longer than
 a check's four-minute limit.
@@ -186,6 +198,71 @@ saw, then make assertions and add notes from the current check.
 
 A failed check also saves the page's text and a screenshot, and every run saves its server logs, so
 fix a wrong script from those before using another run.
+
+### Show that a check fails without the change
+
+A check proves more when the same steps fail on the code from before the pull request:
+
+```js
+check("without the change, the window never opens", async () => {
+  const seen = await withoutChange("apps/slackbot/features/help.py", () =>
+    slackbot({ team, user, command: "/help" }),
+  );
+  assert(seen.refused.length > 0, "it opened without the change too");
+});
+```
+
+Name only files the pull request changes; a file it adds is removed, and one it deletes comes back.
+The database and the installed packages stay as they are. Unless every file is Python, all apps are
+stopped before `fn` and again after it. Call `serve` for each app that `fn` or a later check opens,
+with `"start"` if it needs the production build.
+
+### Test the Slackbot
+
+Start the run with `--python`. `slackbot` starts the bot with a stand-in for Slack, sends it one
+signed request and waits until it has finished:
+
+```js
+let team;
+let q;
+
+check("set up a workspace", () => {
+  const [region] = rows("select id from orgs where name = 'Boone'");
+  team = slackWorkspace(region.id);
+  q = slackUser(team, "Q1", { role: "admin", org: region.id });
+});
+
+check("the settings open, and so does the calendar page", () => {
+  const user = q.slackId;
+  const settings = slackbot({ team, user, command: "/f3-nation-settings" });
+  assert(settings.refused.length === 0, settings.refused.join("; "));
+  const { window } = settings;
+  const seen = slackbot({ team, user, window, click: "calendar" });
+  const title = seen.window.title.text;
+  assert(title === "Calendar Settings", `it opened "${title}"`);
+});
+```
+
+- `click` is a button's `value` or `action_id`, and has to fit exactly one button in `window`. If the
+  bot reads what was typed in the window, set `window.state.values` first.
+- `payload` sends anything else, such as a submitted form
+  (`{ type: "view_submission", view: { ...window, state: { values } } }`) or a menu choice. What the
+  bot answers to a form is in `answer`. As in Slack, a form closes unless that answer keeps it open,
+  which leaves the window below it in `window`, or `null` if there is none.
+- The result also has `windows` (every open window, with the one on top last), `refused` (what the
+  stand-in turned down and why), `errors` (what the bot logged as an error, and what its background
+  jobs raised, even if the bot then handled it), `calls` (every Slack method it called, with what it
+  sent) and `status`.
+- The stand-in refuses windows and messages over the lengths and counts in Slack's documentation,
+  with Slack's error. It doesn't check anything else about them, so a window it accepts can still be
+  one Slack refuses.
+- It answers the methods the bot uses most, with one channel and no members. `answers` adds or
+  replaces fields: `{ "users.list": { members: [ … ] } }`. One with `ok: false` makes the call fail,
+  and then no window changes. A method it has no answer for fails and is listed in `refused`.
+- If the API doesn't answer the bot, or the bot is still working after 150 seconds, the run stops
+  after that check, because what is left running could change the results of later ones.
+- `slackUser` returns `slackId` and `userId`, its row in `users`.
+- The bot can reach this run's API, database and mail. Its requests to other sites fail.
 
 ## Read the results
 

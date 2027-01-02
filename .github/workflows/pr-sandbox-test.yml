@@ -35,6 +35,10 @@ on:
         description: Seed the database before the PR's changes, then apply its migrations
         type: boolean
         default: false
+      python:
+        description: Set up Python, which the Slackbot needs
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -115,6 +119,13 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+
+      # The PR's install step sets up its Python packages when it finds uv, and skips them otherwise.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: inputs.python
+        with:
+          version: "0.14.0"
+          enable-cache: false
 
       - name: Fetch the PR at the exact commit
         env:
