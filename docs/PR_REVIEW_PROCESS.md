@@ -2,7 +2,7 @@
 
 A pull request goes through these review stages on its way to `main`: automated AI review, a deeper AI review run by a codeowner, a hands-on test, and a codeowner's approval. After each stage, the author addresses whatever feedback it raised before the PR moves on. Most of the reviewing is done by AI, so the codeowners — all volunteers — spend their time on a PR that has already been checked, fixed, and tested. Small PRs may skip some stages; see [Small PRs](#small-prs).
 
-Codeowners (listed in [`.github/CODEOWNERS`](../.github/CODEOWNERS)) run the review and test skills, because the results carry weight in the final review and someone accountable for the code should run them. Anyone else is welcome to run them too, as extra input, but only a codeowner's run moves the PR to its next stage in the Codeowners PR Report. A codeowner can run them on their own PR as a self-check; that run doesn't move it, so the PR still waits for another codeowner. `pnpm pr:triage` also counts runs recorded in your own local ledger, except on your own PRs. If you're an author who isn't a codeowner, your part is opening the PR, marking it ready, and addressing the feedback, including resolving the review threads.
+Codeowners (listed in [`.github/CODEOWNERS`](../.github/CODEOWNERS)) run the review and test skills, because the results carry weight in the final review and someone accountable for the code should run them. Anyone else is welcome to run `pr-review-inline` on any PR, and `pr-local-test` on their own, as extra input, but only a codeowner's run moves the PR to its next stage in the Codeowners PR Report. Without write access to the repository, use `pr-review-inline --dry-run`, which shows you the review and posts nothing. A codeowner can run both skills on their own PR as a self-check; that run doesn't move it, so the PR still waits for another codeowner. `pnpm pr:triage` also counts runs recorded in your own local ledger, except on your own PRs. If you're an author who isn't a codeowner, your part is opening the PR, marking it ready, and addressing the feedback, including resolving the review threads.
 
 ## The flow
 
@@ -91,8 +91,8 @@ Fix PRs for security advisories aren't in that report: they live in each advisor
 
 `pr-local-test` picks the place for you:
 
-- **Someone else's PR** runs on a throwaway GitHub machine that holds none of your files or logins and is deleted afterwards. Your assistant reads the diff, sends that machine a script of checks, and gets back a report, logs and screenshots at phone, tablet and desktop sizes. It needs no Docker, costs nothing for this public repository, and takes load off your computer. You need write access, because the test is a GitHub workflow run.
-- **Your own PR** runs in a sandbox on your computer. It asks before running a commit your copy of the repository has no record of you making, such as a teammate's push or a suggestion committed on GitHub. You can ask for the GitHub machine instead.
+- **Someone else's PR** runs on a throwaway GitHub machine that holds none of your files or logins and is deleted afterwards. Your assistant reads the diff, sends that machine a script of checks, and gets back a report, logs and screenshots at phone, tablet and desktop sizes. It needs no Docker, costs nothing for this public repository, and takes load off your computer. Only a codeowner can start one: the runs and the Google Map's daily limit are shared, and only a codeowner's test moves the PR.
+- **Your own PR** runs in a sandbox on your computer. It asks before running a commit your copy of the repository has no record of you making, such as a teammate's push or a suggestion committed on GitHub. A codeowner can ask for the GitHub machine instead.
 
 What to know about a test on GitHub:
 

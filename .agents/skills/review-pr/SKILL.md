@@ -118,8 +118,10 @@ costs tokens, and report every failure in one message, then stop.
    `CLEARED` is the list of assignees the reviewer has agreed to work beside: those confirmed
    here, and any confirmed later in the run. Each sub-agent brief carries it.
 
-4. Note, without stopping, when `ME` isn't in [`.github/CODEOWNERS`](../../../.github/CODEOWNERS) on
-   `main` (`git show refs/remotes/origin/main:.github/CODEOWNERS`, after the fetch below): only a codeowner's runs move the PR to its next stage, so this run is extra input.
+4. `ME` is in [`.github/CODEOWNERS`](../../../.github/CODEOWNERS) on `main`
+   (`git show refs/remotes/origin/main:.github/CODEOWNERS`, after the fetch below). Only a codeowner
+   can start the test on GitHub that this run ends with, so stop otherwise and suggest
+   `pr-review-inline`. With read-only access, use its `--dry-run`: posting needs write access.
 
 Copy `review-watch.sh` from `main`, for the reason in check 1. Below, `<watch>` is the path this
 prints. Run it from this checkout, since it reads the codeowners from `origin/main` here. If the
@@ -145,8 +147,7 @@ still unresolved, or the PR has an inline comment no older than it, and `clean` 
 newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
 when the review's only ask is a description fix, otherwise `code`. `latest_test` is the same for the
 newest test by `ME` or any codeowner but the author, and ends with who posted it: it decides what
-comes next in this run. If `ME` isn't a codeowner, triage ignores their reports when it selects the
-latest test. `test_waived` says who waived the test since, or `none`. On a test-only Renovate
+comes next in this run. `test_waived` says who waived the test since, or `none`. On a test-only Renovate
 PR, or with an inline review already on the PR, go to
 [Step 4](#step-4-wait-for-the-authors-turn-to-end).
 
