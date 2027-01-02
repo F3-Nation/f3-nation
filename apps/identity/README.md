@@ -191,7 +191,11 @@ A new environment goes in this order:
    deploy only swaps the image.
 5. Deploy the release and check `/api/health` and
    `/api/auth/.well-known/openid-configuration` on the service's `run.app` URL.
-6. Map the custom domain.
+6. In production, turn on the alerts: an owner runs
+   `scripts/monitoring/setup-prod-alerts.sh`, then applies `infra/monitoring`
+   ([Production alerting](../../docs/ALERTING.md#run-the-script)). Without the
+   project's log counters the alerts stay silent.
+7. Map the custom domain.
 
 Releases: `deploy-identity.yml` runs on tags matching `identity@*` and deploys
 Cloud Run service `identity` (image `identity`), served at

@@ -18,9 +18,9 @@ export default {
 
         // apps & packages (exist in both apps/ and packages/)
         "api",
-        "auth",
 
         // packages
+        "auth",
         "db",
         "db-python",
         "env",

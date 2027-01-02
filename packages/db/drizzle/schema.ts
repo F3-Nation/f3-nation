@@ -1957,7 +1957,7 @@ export const betterAuthOauthClientAssertion = authProviderSchema.table(
 // The OpenID Connect provider's tables (ADR 0009). Columns, types, defaults,
 // foreign keys and indexes are what `npx auth@<installed better-auth version>
 // generate` emits for the options in
-// apps/auth/__tests__/lib/provider-schema.test.ts, except that
+// apps/identity/__tests__/lib/provider-schema.test.ts, except that
 // oauth_client.user_id is ON DELETE SET NULL (see that column). `users` is
 // Better Auth's user table, so every `user_id` is an integer foreign key to
 // `users.id`.
