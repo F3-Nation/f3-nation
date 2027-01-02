@@ -40,6 +40,10 @@ const path = require("node:path");
 const MARKER = "<!-- pr-author-nudge";
 const STALE_LABEL = "stale";
 const KEEP_OPEN_LABEL = "keep-open";
+// pr-review-inline's impact review: the label marks a flagged PR for good, and
+// the newest comment a codeowner marked says where it stands.
+const IMPACT_LABEL = "impact review";
+const IMPACT_MARKER = /^<!-- pr-review-inline:impact-(\w+)\b/m;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Days of the author's turn before the nudge and before the close, by who the
@@ -105,6 +109,17 @@ function parseMarker(body) {
   }
 }
 
+/** Where a labeled PR's impact review stands, by codeowners' comments. */
+function impactState(comments, codeowners) {
+  const newest = comments
+    .filter((c) => codeowners.has(c.author?.login?.toLowerCase()))
+    .map((c) => IMPACT_MARKER.exec(c.body ?? "")?.[1])
+    .filter(Boolean)
+    .at(-1);
+  if (newest === "approved") return null;
+  return newest === "denied" ? "denied" : "pending";
+}
+
 /**
  * Turns one GraphQL PR node (see PR_FIELDS) into the plain facts `decide()`
  * needs. `requiredContexts` is the list of required check names on the base.
@@ -113,7 +128,13 @@ function parseMarker(body) {
  * access or in CODEOWNERS, compared case-insensitively and counted as team
  * even when GitHub reports a private org member as a CONTRIBUTOR.
  */
-function summarize(pr, requiredContexts, nudge, writers = new Set()) {
+function summarize(
+  pr,
+  requiredContexts,
+  nudge,
+  writers = new Set(),
+  codeowners = new Set(),
+) {
   const author = pr.author?.login ?? null;
   const team = new Set([...writers].map((login) => login.toLowerCase()));
   const isTeam = (login, association) =>
@@ -396,6 +417,12 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
     reasons,
     lastAuthorActivity,
     pushTimeKnown: headArrival != null,
+    // "pending" until a codeowner decides, "denied" after a ❌, else null. Read
+    // from the comments alone, so reviews and pushes can't crowd the newest
+    // marker out of the window.
+    impact: labels.includes(IMPACT_LABEL)
+      ? impactState(pr.comments?.nodes ?? [], codeowners)
+      : null,
     nudge,
   };
 }
@@ -615,6 +642,7 @@ const PR_FIELDS = `
       ... on PullRequestReview { submittedAt state authorAssociation author { login __typename } }
     }
   }
+  comments(last: 100) { nodes { author { login } body } }
   reviewThreads(first: 100) {
     pageInfo { hasNextPage }
     nodes { isResolved comments(last: 20) { pageInfo { hasPreviousPage } nodes {
@@ -758,6 +786,7 @@ async function collectFacts({
         : [],
       nudge,
       team,
+      new Set(codeowners ?? []),
     );
   return {
     prs,
