@@ -21,9 +21,9 @@
  *                relink by hand (or, for a run, dropped with its pages);
  *              - every Slack member comes back unlinked (user_id NULL) and
  *                with the profile shape the staging slackbot writes (sink
- *                email, placeholder name, no avatar, no Strava link or meta). Staging's users can't be
- *                told apart from the loaded copy's (both are sink+<id>), and
- *                a real profile synced before the bot's non-prod privacy
+ *                email, placeholder name, no avatar, no Strava link or meta). A
+ *                stashed user_id can belong to a different person in the
+ *                loaded copy, and a real profile synced before the bot's non-prod privacy
  *                change must not survive. The staging slackbot creates a
  *                fresh synthetic user for each member on their next action;
  *              - F3versary runs come back without their pages, and a run that

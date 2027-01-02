@@ -14,6 +14,7 @@ has two distinct Slack accounts there.
 
 - Apps affected: Slackbot and the shared PostgreSQL schema/Python models.
 - Identity creation and cache: [helper functions](../../apps/slackbot/utilities/helper_functions.py).
+- F3-user creation: [Finding or creating users by email](user-find-or-create.md).
 - Scheduled synchronization: [Slack-user updates](../../apps/slackbot/scripts/update_slack_users.py).
 - Scheduled queries: [preblast reminders](../../apps/slackbot/scripts/preblast_reminders.py)
   and [automatic preblasts](../../apps/slackbot/scripts/auto_preblast_send.py).
@@ -47,9 +48,14 @@ has two distinct Slack accounts there.
 - **AC-3** — GIVEN an existing linked pair WHEN creation repeats with changed or
   missing profile data THEN its established F3-user link and integration fields
   are preserved, without creating another F3 user first.
-- **AC-4** — GIVEN an unlinked identity WHEN it is resolved THEN linkage and any
-  new identity/user creation commit together while existing integration data is
-  retained. In production, a profile email or stored non-bot member email is
+- **AC-4** — GIVEN an unlinked identity WHEN it is resolved THEN the F3 API finds
+  or creates the F3 user, and afterwards the identity and its link commit
+  together while existing integration data is retained. If the link can't be
+  saved, the F3 user remains and the next resolution links that same user. A
+  linked identity is resolved without calling the API. If the call fails,
+  nothing is linked. An action that needs the F3 account then reports the API
+  failure, unless the API refused the member's details, which is handled like a
+  missing email. In production, a profile email or stored non-bot member email is
   required to create or match an F3 user. Raw Slack IDs stored as email
   placeholders are not matching evidence. Without an email, the workspace
   identity remains unlinked, preserves its display profile, and creates no F3
@@ -106,17 +112,20 @@ has two distinct Slack accounts there.
   trigger mode is preserved.
 
 - **AC-14** — GIVEN an unlinked member selected for an interaction WHEN an F3
-  account is required THEN identity lookup raises a fixed, actionable error
-  before returning a missing F3 user ID to the caller. Q reassignment and
+  account is required THEN identity lookup raises an error before returning a
+  missing F3 user ID to the caller: the API failure if the API couldn't be used,
+  otherwise a fixed, actionable error, including when the API refused the
+  member's details. Q reassignment and
   backblast submission perform no attendance writes or uploads for that selection;
   unscheduled preblasts resolve their Q before saving the event. Slack name and
   avatar display, calendar browsing, help and downrange remain available without
-  an F3 account link. Import and sync
+  an F3 account link, including while the API can't be used: the member's
+  identity is stored unlinked, and a later lookup links it. Import and sync
   preserve unlinked identities without inventing placeholder F3 users.
 
 ## 5. Roles & authorization (RBAC)
 
-This feature adds no API endpoint or procedure tier and grants no permission.
+This feature grants no permission.
 Existing Slack interaction authorization and F3-user matching continue to apply.
 
 | Action                                              | Allowed                                                    | Explicitly denied                                                  |
@@ -155,6 +164,7 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
   logging locally. Each completed workspace-region sync pass emits a summary
   counting identities created or linked; Slack API failures emit the sync failure event.
 - Identity changes do not add profile data, credentials or personal identifiers
-  to logs or public review artifacts.
+  to logs or public review artifacts, except the Slack member ID of a member the
+  scheduled sync skipped.
 - Existing delivery eligibility and error handling remain observable through
   their existing paths; no new production monitoring is required here.

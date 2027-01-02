@@ -13,29 +13,32 @@ beforeEach(() => {
   auth.isNationAdmin = false;
 });
 
-it.each([false, true])(
-  "keeps organization navigation and gates Email Test with nationAdmin=%s",
-  (isNationAdmin) => {
-    auth.isNationAdmin = isNationAdmin;
-    auth.isAdmin = isNationAdmin;
-    const view = render(<AdminNavLinks mapUrl="https://map.example.invalid" />);
-    expect(view.container.querySelector('a[href="/regions"]')).not.toBeNull();
-    expect(view.container.querySelector('a[href="/aos"]')).not.toBeNull();
+it("shows organization navigation and Email Test to nation admins", () => {
+  auth.isNationAdmin = true;
+  auth.isAdmin = true;
+  const view = render(<AdminNavLinks mapUrl="https://map.example.invalid" />);
 
-    const emailTest = screen.queryByRole("link", { name: "Email Test" });
-    if (isNationAdmin) {
-      expect(emailTest?.getAttribute("href")).toBe("/email-test");
-      expect(emailTest?.className).toContain("bg-muted");
-      for (const href of ["/the-nation", "/sectors", "/areas"]) {
-        expect(
-          view.container.querySelector(`a[href="${href}"]`),
-        ).not.toBeNull();
-      }
-    } else {
-      expect(emailTest).toBeNull();
-    }
-  },
-);
+  const emailTest = screen.getByRole("link", { name: "Email Test" });
+  expect(emailTest.getAttribute("href")).toBe("/email-test");
+  expect(emailTest.className).toContain("bg-muted");
+  for (const href of [
+    "/regions",
+    "/aos",
+    "/the-nation",
+    "/sectors",
+    "/areas",
+  ]) {
+    expect(view.container.querySelector(`a[href="${href}"]`)).not.toBeNull();
+  }
+});
+
+it("keeps organization navigation and hides Email Test from other users", () => {
+  const view = render(<AdminNavLinks mapUrl="https://map.example.invalid" />);
+
+  expect(view.container.querySelector('a[href="/regions"]')).not.toBeNull();
+  expect(view.container.querySelector('a[href="/aos"]')).not.toBeNull();
+  expect(screen.queryByRole("link", { name: "Email Test" })).toBeNull();
+});
 
 it("hides API Keys from editors while preserving other navigation", () => {
   render(<AdminNavLinks mapUrl="https://map.example.invalid" />);
