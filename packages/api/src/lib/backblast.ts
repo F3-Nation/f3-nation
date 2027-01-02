@@ -14,6 +14,7 @@ import { logError } from "../logger";
 import { requireEditorOnRescope } from "../require-editor-on-rescope";
 import type { Context } from "../shared";
 import { getPgError, isForeignKeyViolationError } from "./user";
+import { guardVenueWrite, isUpcoming } from "./venue-guard";
 import { captureWeather } from "./weather/capture";
 import { airTemperatureF, gloomMiseryIndex } from "./weather/gmi";
 
@@ -323,6 +324,16 @@ export async function saveBackblast(
     return await ctx.db.transaction(async (tx) => {
       let storedMeta: unknown = null;
       let seriesSlotDate: string | null | undefined;
+      // A region move ignores past workouts, so one that becomes upcoming needs
+      // the guard even when it keeps its location.
+      const becomesUpcoming =
+        !formKeys &&
+        existing?.startDate !== input.startDate &&
+        isUpcoming(input.startDate);
+      await guardVenueWrite(tx, {
+        locationId: locationToCheck ?? (becomesUpcoming ? locationAfter : null),
+        hostOrgId: input.orgId,
+      });
       if (
         !formKeys &&
         existing?.seriesId != null &&

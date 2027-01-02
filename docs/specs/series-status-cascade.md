@@ -138,6 +138,13 @@ hard-deleting or regenerating instances.
   Reactivation of a linked workout requires both organization chains and
   the series to be active and the date to fall on or before any cutoff.
   Do not infer unrecorded historical slots.
+- **AC-20** — WHEN a series or workout save puts it on a location that is
+  switched off, or an AO region move switches the location off during the save,
+  THEN refuse the whole save with `CONFLICT`. The same applies when a save
+  restores a workout, moves it to today or a later date, reactivates a series
+  or extends its end date, and an upcoming workout would be active at a
+  switched-off location. Other edits to a series or workout already at a
+  switched-off location still work.
 
 ## 5. Roles & authorization (RBAC)
 

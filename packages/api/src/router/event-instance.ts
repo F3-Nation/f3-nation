@@ -33,6 +33,7 @@ import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { captureEventWeather, saveBackblast } from "../lib/backblast";
 import { reassignEventInstances } from "../lib/event-instance-reassign";
 import { paginationFields, resolvePagination } from "../lib/pagination";
+import { guardVenueWrite, isUpcoming } from "../lib/venue-guard";
 import {
   canRestoreWorkout,
   checkWorkoutDate,
@@ -1015,12 +1016,15 @@ export const eventInstanceRouter = {
       let existingHighlight: boolean | null = null;
       let existingIsPrivate: boolean | null = null;
       let existingSeriesId: number | null = null;
-      let placement: { orgId: number; startDate: string } | undefined;
+      let placement:
+        | { orgId: number; startDate: string; locationId: number | null }
+        | undefined;
       if (input.id) {
         const [existing] = await ctx.db
           .select({
             orgId: schema.eventInstances.orgId,
             startDate: schema.eventInstances.startDate,
+            locationId: schema.eventInstances.locationId,
             name: schema.eventInstances.name,
             isActive: schema.eventInstances.isActive,
             highlight: schema.eventInstances.highlight,
@@ -1234,6 +1238,20 @@ export const eventInstanceRouter = {
             message: "Keep canceled requires inactive status.",
           });
         const restoring = existingIsActive === false && input.isActive === true;
+        const locationId =
+          input.locationId === undefined
+            ? placement?.locationId
+            : input.locationId;
+        const keepsVenue = locationId === placement?.locationId;
+        // A move ignores past and canceled workouts, so one that becomes
+        // upcoming needs the guard even at the venue it already has.
+        const becomesUpcoming =
+          isActive &&
+          isUpcoming(input.startDate) &&
+          (restoring || input.startDate !== placement?.startDate);
+        if (!keepsVenue || becomesUpcoming) {
+          await guardVenueWrite(tx, { locationId, hostOrgId: input.orgId });
+        }
         if ((moved || restoring) && seriesIds.length) {
           await lockSchedules(tx, seriesIds);
         }
@@ -1246,6 +1264,7 @@ export const eventInstanceRouter = {
               startDate: instance.startDate,
               slot: instance.seriesSlotDate,
               active: instance.isActive,
+              locationId: instance.locationId,
             })
             .from(instance)
             .where(eq(instance.id, input.id))
@@ -1255,6 +1274,10 @@ export const eventInstanceRouter = {
             current.orgId !== placement?.orgId ||
             current.seriesId !== existingSeriesId ||
             current.startDate !== placement.startDate ||
+            // An edit that leaves the venue out follows a move instead.
+            (keepsVenue &&
+              (input.locationId !== undefined || becomesUpcoming) &&
+              current.locationId !== locationId) ||
             (input.isActive === true && current.active !== existingIsActive)
           ) {
             throw new ORPCError("CONFLICT", {
