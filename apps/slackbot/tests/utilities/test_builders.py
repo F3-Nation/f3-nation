@@ -83,6 +83,55 @@ def test_send_error_response_does_not_dm_when_loading_modal_is_current():
     client.chat_postMessage.assert_not_called()
 
 
+def test_send_error_response_renders_detail_outside_error_block_in_loading_modal():
+    client = MagicMock()
+    client.views_update.return_value = {"ok": True}
+
+    send_error_response(
+        body={actions.LOADING_ID: "V_LOADING", "view": {"id": "V_LOADING"}, "user": {"id": "U_TEST"}},
+        client=client,
+        error="Something went wrong.",
+        detail="You can find it in <#C_TEST> (<slack://channel?team=T_TEST&id=C_TEST&ts=1.2|open the message>).",
+    )
+
+    view = client.views_update.call_args.kwargs["view"]
+    error_block, detail_block = view["blocks"]
+    assert "```Something went wrong.```" in error_block["text"]["text"]
+    assert "<#C_TEST>" not in error_block["text"]["text"]
+    assert detail_block == {
+        "type": "section",
+        "text": {
+            "type": "mrkdwn",
+            "text": "You can find it in <#C_TEST> (<slack://channel?team=T_TEST&id=C_TEST&ts=1.2|open the message>).",
+        },
+    }
+    client.chat_postMessage.assert_not_called()
+
+
+def test_send_error_response_renders_detail_outside_error_block_in_dm():
+    client = MagicMock()
+
+    send_error_response(
+        body={"user": {"id": "U_TEST"}},
+        client=client,
+        error="Something went wrong.",
+        detail="You can find it in <#C_TEST> (<slack://channel?team=T_TEST&id=C_TEST&ts=1.2|open the message>).",
+    )
+
+    message = client.chat_postMessage.call_args.kwargs
+    error_block, detail_block = message["blocks"]
+    assert "```Something went wrong.```" in error_block["text"]["text"]
+    assert "<#C_TEST>" not in error_block["text"]["text"]
+    assert detail_block["type"] == "section"
+    assert detail_block["text"]["type"] == "mrkdwn"
+    assert "<#C_TEST>" in detail_block["text"]["text"]
+    assert "slack://channel?team=T_TEST" in detail_block["text"]["text"]
+    assert message["text"] == (
+        "Something went wrong.\n\n"
+        "You can find it in <#C_TEST> (<slack://channel?team=T_TEST&id=C_TEST&ts=1.2|open the message>)."
+    )
+
+
 def test_send_error_response_targets_app_mention_user():
     client = MagicMock()
     send_error_response(

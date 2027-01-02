@@ -974,8 +974,8 @@ def _save_failed_message(error: F3ApiError, outcome: str, post_identity: str | N
 
     `outcome` is `removed` (a new post was taken down), `edited` (the message was
     already updated), `unposted` (nothing was posted) or `left_posted` (a new post
-    couldn't be taken down). `post_identity` locates a post left behind in the Q's
-    own workspace.
+    couldn't be taken down). `post_identity` means a post left behind can be located
+    in the Q's own workspace; its channel mention and link are shown separately.
     """
     if not _is_refusal(error):
         return (
@@ -990,15 +990,17 @@ def _save_failed_message(error: F3ApiError, outcome: str, post_identity: str | N
         message += " The posted message shows your changes, but they were not saved."
     elif outcome == "left_posted":
         if post_identity:
-            return message + (
-                f" Its unsaved message remains posted in Slack in {post_identity} and couldn't be removed."
-                " Delete it before trying again."
-            )
+            return message + " Its unsaved message remains posted in Slack and couldn't be removed."
         return message + (
             " Its post in that region's Slack couldn't be removed, so ask one of that region's admins to delete it"
             " before trying again."
         )
     return message + " Please try again."
+
+
+def _remaining_post_detail(post_identity: str) -> str:
+    """Where a left-behind post is, shown outside the fenced error block so mentions and links render."""
+    return f"You can find it in {post_identity}. Delete it before trying again."
 
 
 def _refusal_reason(error: F3ApiError) -> str:
@@ -1064,7 +1066,12 @@ def _save_or_report(
                     exc_info=True,
                 )
                 post_identity = _posted_message_identity(team_id, posted["channel"], posted["ts"])
-        send_error_response(body=body, client=client, error=_save_failed_message(error, outcome, post_identity))
+        send_error_response(
+            body=body,
+            client=client,
+            error=_save_failed_message(error, outcome, post_identity),
+            detail=_remaining_post_detail(post_identity) if post_identity else None,
+        )
         return None
 
 

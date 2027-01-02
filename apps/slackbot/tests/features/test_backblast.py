@@ -1514,10 +1514,30 @@ def test_a_rejected_save_whose_new_post_cannot_be_deleted_warns_it_remains(
     error = posting_context.client.chat_postMessage.call_args.kwargs
     assert error["channel"] == "U_TEST"
     assert error["text"] == (
-        "Your backblast could not be saved: Refused. Its unsaved message remains posted in Slack in "
-        "<#C_TEST> (<slack://channel?team=T_TEST&id=C_TEST&ts=999.000|open the message>) and couldn't be removed. "
+        "Your backblast could not be saved: Refused. Its unsaved message remains posted in Slack and couldn't "
+        "be removed.\n\n"
+        "You can find it in <#C_TEST> (<slack://channel?team=T_TEST&id=C_TEST&ts=999.000|open the message>). "
         "Delete it before trying again."
     )
+    error_block, detail_block = error["blocks"]
+    assert error_block["type"] == "section"
+    assert error_block["text"]["text"] == (
+        ":warning: Sorry, the following error occurred:\n\n"
+        "```Your backblast could not be saved: Refused. Its unsaved message remains posted in Slack and "
+        "couldn't be removed.```"
+    )
+    assert "<#C_TEST>" not in error_block["text"]["text"]
+    assert "slack://" not in error_block["text"]["text"]
+    assert detail_block == {
+        "type": "section",
+        "text": {
+            "type": "mrkdwn",
+            "text": (
+                "You can find it in <#C_TEST> (<slack://channel?team=T_TEST&id=C_TEST&ts=999.000|open the message>). "
+                "Delete it before trying again."
+            ),
+        },
+    }
     logger.error.assert_any_call(
         "slack.backblast.unsaved_post_delete_failed",
         extra={"json_fields": {"event_instance_id": 42, "channel": "C_TEST", "ts": "999.000"}},
@@ -1540,6 +1560,7 @@ def test_a_rejected_save_whose_new_post_is_deleted_does_not_warn_it_remains(
         "Your backblast could not be saved: Refused. It has been removed from Slack. Please try again."
     )
     assert "remains" not in error["text"]
+    assert len(error["blocks"]) == 1
     logger.error.assert_not_called()
 
 
