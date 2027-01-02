@@ -147,6 +147,22 @@ rules.
   taps Notify Q or Notify Site Q and the backblast is already saved, posted or
   not, or the event is closed, was canceled, was removed from the list or is no
   longer in the region, THEN nobody is reminded and they are told why.
+- **AC-14 — Slack, leaders from outside the workspace:** GIVEN a workout whose
+  Q or a Co-Q has no account in its region's Slack, WHEN its backblast form
+  opens in that Slack, THEN "PAX not in this Slack space" lists them with their
+  role, and WHEN the form is submitted with them still listed, THEN they keep
+  that role and the post names them. A Q from outside the workspace is listed as
+  a Co-Q when the workout already has another Q. Someone removed from that field
+  and searched for again is a PAX. Someone listed there whose account in that
+  Slack is also picked is saved and counted once, and being listed doesn't add
+  their name to the Q line or the PAX line a second time. They get the higher of
+  their listed and picked roles, except that a listed Q replaced under AC-15
+  gets the role they were picked for.
+- **AC-15 — Slack, choosing the Q:** GIVEN a Q listed as in AC-14, WHEN the form
+  opens, THEN "The Q" and "The PAX" may be left empty. WHEN someone is picked as
+  the Q, THEN they replace the listed Q, who is saved as a PAX. WHEN no one is
+  picked and the Q is no longer listed, THEN the form stays open with an error
+  and nothing is posted or saved.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -181,6 +197,8 @@ edit a backblast stays in the Slack app, as
   attendance.
 - AC-4 with AC-7: an unscheduled backblast creates its event and the posted
   message can be edited.
+- AC-14 and AC-15: editing the text of a backblast led by someone from outside
+  the workspace changes no one's role.
 - AC-8 and AC-9: a refused save takes the new post down, and a save with an
   unknown outcome keeps it.
 

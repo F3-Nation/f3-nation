@@ -620,6 +620,58 @@ def handle_missing_backblasts_overflow(
     build_missing_backblasts_form(body, client, logger, context, region_record, update_view_id=view_id)
 
 
+# A leader with no account in the event's workspace can't be in the Q or Co-Q picker, so their role is part of their
+# option's value in "PAX not in this Slack space": "q:7" for F3 user 7. A person searched for there has a plain id.
+_Q_ROLE = "q"
+_CO_Q_ROLE = "co_q"
+
+
+def _visitor_options(records: List[Attendance], has_q: bool) -> List[dict]:
+    """The "PAX not in this Slack space" options for these attendees. With `has_q`, another Q is shown as a Co-Q."""
+    options = []
+    for record in records:
+        name = record.user.f3_name or "a PAX"
+        role, suffix = "", ""
+        if record.attendance_type == Attendance_Type.q and not has_q:
+            role, suffix = f"{_Q_ROLE}:", " (Q)"
+            has_q = True
+        elif record.attendance_type in (Attendance_Type.q, Attendance_Type.co_q):
+            role, suffix = f"{_CO_Q_ROLE}:", " (Co-Q)"
+        options.append({"text": slack_orm.shorten_option_text(name, suffix), "value": f"{role}{record.user.id}"})
+    return options
+
+
+def _parse_visitors(values: List[str] | None) -> tuple[int | None, List[int], List[int]]:
+    """The Q's id, the Co-Qs' ids and everyone's ids from the "PAX not in this Slack space" values."""
+    q_id = None
+    co_q_ids = []
+    user_ids = []
+    for value in values or []:
+        role, _, raw_id = value.rpartition(":")
+        user_id = int(raw_id)
+        user_ids.append(user_id)
+        if role == _Q_ROLE:
+            q_id = user_id
+        elif role == _CO_Q_ROLE:
+            co_q_ids.append(user_id)
+    return q_id, co_q_ids, user_ids
+
+
+def missing_q_errors(body: dict) -> dict[str, str]:
+    """The error to show in the open form when it names no Q. A form that opened with a visiting Q leaves "The Q"
+    optional, so Slack accepts it empty even after that Q is removed from the list."""
+    values = body["view"]["state"]["values"]
+    if actions.BACKBLAST_Q not in values:
+        return {}
+    data = forms.BACKBLAST_FORM.get_selected_values(body)
+    if data[actions.BACKBLAST_Q] or _parse_visitors(data[actions.USER_OPTION_LOAD])[0]:
+        return {}
+    return {
+        actions.BACKBLAST_Q: "Pick the Q. To keep the Q from outside this Slack space instead, close this form without "
+        "submitting and open it again."
+    }
+
+
 def build_backblast_form(
     body: dict,
     client: WebClient,
@@ -899,14 +951,21 @@ def build_backblast_form(
         )
 
     if attendance_non_slack_users:
-        update_list = [
-            {
-                "text": r.user.f3_name,
-                "value": str(r.user.id),
-            }
-            for r in attendance_non_slack_users
-        ]
-        backblast_form.set_initial_values({actions.USER_OPTION_LOAD: update_list})
+        visitors = _visitor_options(attendance_non_slack_users, has_q=bool(q_list))
+        backblast_form.set_initial_values({actions.USER_OPTION_LOAD: visitors})
+        q_id = _parse_visitors([option["value"] for option in visitors])[0]
+        visiting_q = next((r.user for r in attendance_non_slack_users if r.user.id == q_id), None)
+        if visiting_q:
+            for block in backblast_form.blocks:
+                if block.action == actions.BACKBLAST_Q:
+                    block.optional = True
+                    block.hint = (
+                        f"{visiting_q.f3_name or 'a PAX'} is the Q and isn't in this Slack space. Leave this empty to "
+                        "keep them as the Q, or pick someone to replace them."
+                    )
+                elif block.action == actions.BACKBLAST_PAX:
+                    # The visiting Q may have been the only one there.
+                    block.optional = True
 
     if (region_record.email_enabled or 0) == 0 or (region_record.email_option_show or 0) == 0:
         backblast_form.delete_block(actions.BACKBLAST_EMAIL_SEND)
@@ -1198,8 +1257,8 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     the_date = safe_get(backblast_data, actions.BACKBLAST_DATE) or date
     the_q = safe_get(backblast_data, actions.BACKBLAST_Q)
     the_coq = safe_get(backblast_data, actions.BACKBLAST_COQ)
-    pax = safe_get(backblast_data, actions.BACKBLAST_PAX)
-    dr_pax = [int(id) for id in (safe_get(backblast_data, actions.USER_OPTION_LOAD) or [])]
+    pax = safe_get(backblast_data, actions.BACKBLAST_PAX) or []
+    visiting_q_id, visiting_co_q_ids, dr_pax = _parse_visitors(safe_get(backblast_data, actions.USER_OPTION_LOAD))
     non_slack_pax = safe_get(backblast_data, actions.BACKBLAST_NONSLACK_PAX)
     fngs = safe_get(backblast_data, actions.BACKBLAST_FNGS)
     count = safe_get(backblast_data, actions.BACKBLAST_COUNT)
@@ -1215,7 +1274,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     file_ids = safe_get(backblast_data, "file_ids") or []
     selected_options = safe_get(backblast_data, actions.BACKBLAST_OPTIONS) or []
 
-    all_pax = list(set([the_q] + (the_coq or []) + pax))
+    all_pax = list({*([the_q] if the_q else []), *(the_coq or []), *pax})
     db_users: List[SlackUser] = [get_user(p, region_record, client, logger) for p in all_pax]
 
     user_id = safe_get(body, "user_id") or safe_get(body, "user", "id")
@@ -1269,25 +1328,29 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     pax_names_list = [user.user_name for user in db_users]
 
     pax_formatted = get_pax(pax)
-    pax_full_list = [pax_formatted]
+    pax_full_list = [pax_formatted] if pax else []
     fngs_formatted = fngs
     fng_count = 0
+    visitors: dict[int, SlackUser] = {}
+    picked_here = set(db_ids)
+    dr_pax_users = []
     if dr_pax:
         dr_pax_users = DbManager.find_records(
             User,
             [User.id.in_(dr_pax)],
             joinedloads=[User.home_region_org],
         )
-        dr_pax_names = []
         for u in dr_pax_users:
+            visitors[u.id] = SlackUser(
+                user_id=u.id, slack_id=u.id, user_name=u.f3_name or "a PAX", avatar_url=u.avatar_url
+            )
             if u.id not in db_ids:
-                db_users.append(SlackUser(user_id=u.id, slack_id=u.id, user_name=u.f3_name))
+                db_users.append(visitors[u.id])
                 db_ids.append(u.id)
-            if u.home_region_org:
-                dr_pax_names.append(f"{u.f3_name} ({u.home_region_org.name})")
-            else:
-                dr_pax_names.append(u.f3_name)
-        dr_pax_names = [u.f3_name for u in dr_pax_users]
+        # A visitor can also have an account here. If it was picked too, they are already named and counted.
+        dr_pax_users = [u for u in dr_pax_users if u.id not in picked_here]
+    if dr_pax_users:
+        dr_pax_names = [visitors[u.id].user_name for u in dr_pax_users]
         dr_pax_names = ", ".join(dr_pax_names)
         pax_full_list.append(dr_pax_names)
         pax_names_list.append(dr_pax_names)
@@ -1305,20 +1368,31 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     pax_formatted = ", ".join(pax_full_list)
     pax_names = ", ".join(pax_names_list)
 
-    the_coqs_users: List[SlackUser] = []
-    if the_coq is None:
-        the_coqs_formatted = ""
-        the_coqs_names = ""
-    else:
-        the_coqs_formatted = get_pax(the_coq)
-        the_coqs_full_list = [the_coqs_formatted]
-        the_coqs_users = [get_user(c, region_record, client, logger) for c in the_coq]
-        the_coqs_names_list = [user.user_name for user in the_coqs_users]
-        the_coqs_formatted = ", " + ", ".join(the_coqs_full_list)
-        the_coqs_names = ", " + ", ".join(the_coqs_names_list)
+    q_user = get_user(the_q, region_record, client, logger) if the_q else visitors.get(visiting_q_id)
+    if q_user is None:
+        send_error_response(
+            body=body,
+            client=client,
+            error="Your backblast was not saved because it has no Q. Open the form again and pick one.",
+        )
+        return
 
-    # ao_name = get_channel_names([the_ao], logger, client)[0]
-    q_user = get_user(the_q, region_record, client, logger)
+    def visitor_label(visitor: SlackUser) -> str:
+        # Every @ gets the word joiner, also in a web address, where `defuse_mentions` would leave it.
+        return escape_mrkdwn(visitor.user_name).replace("@", "@\u2060")
+
+    co_q_users: dict[str, SlackUser] = {c: get_user(c, region_record, client, logger) for c in the_coq or []}
+    # A visiting leader can also have an account here. If it was picked too, name them once, in the higher role.
+    if not the_q:
+        co_q_users = {c: user for c, user in co_q_users.items() if user.user_id != q_user.user_id}
+    named_ids = {q_user.user_id, *(user.user_id for user in co_q_users.values())}
+    visiting_co_qs = [visitors[i] for i in visiting_co_q_ids if i in visitors and i not in named_ids]
+    the_coqs_users = [*co_q_users.values(), *visiting_co_qs]
+    co_q_labels = [*([get_pax(co_q_users).strip()] if co_q_users else []), *(visitor_label(v) for v in visiting_co_qs)]
+    the_coqs_formatted = "".join(f", {label}" for label in co_q_labels)
+    the_coqs_names = "".join(f", {user.user_name}" for user in the_coqs_users)
+    q_formatted = f"<@{the_q}>" if the_q else visitor_label(q_user)
+
     q_name = q_user.user_name
     q_url = q_user.avatar_url
     count = count or auto_count
@@ -1357,7 +1431,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     post_header = f"""*Backblast! {title}*
 *DATE*: {the_date}
 *AO*: {event_org.name}
-*Q*: <@{the_q}>{the_coqs_formatted}
+*Q*: {q_formatted}{the_coqs_formatted}
 *PAX*: {pax_formatted}
 *FNGs*: {fngs_formatted}
 *COUNT*: {count}"""
@@ -1967,7 +2041,7 @@ def handle_backblast_edit_button(
     if region_record.editing_locked == 1:
         allow_edit: bool = (
             user_is_admin
-            or (user_id == backblast_data[actions.BACKBLAST_Q])
+            or (user_id == safe_get(backblast_data, actions.BACKBLAST_Q))
             or (user_id in (safe_get(backblast_data, actions.BACKBLAST_COQ) or []))
             or (user_id in backblast_data[actions.BACKBLAST_OP])
         )
