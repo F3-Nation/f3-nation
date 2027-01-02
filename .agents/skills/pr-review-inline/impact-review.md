@@ -104,16 +104,20 @@ A linked issue alone settles nothing: anyone can link one.
 - **Approved** (✅ and no ❌): post the approval comment from
   [Check for a decision](#check-for-a-decision), with this PR's head as `sha` and that message as
   `slack`, add no label, and review the code.
-- **Not approved yet:** hold this PR without a second message. Unless an earlier pass did, add
-  the label and post the [PR comment](#ask) with `project=<issue or epic number>` in place of
-  `slack=`, so the hold shows on
-  the PR and a later run knows where to look. Don't review the code. Then wait:
+- **Not approved yet:** hold this PR without a second message. Unless an earlier pass did, add the
+  label and post the [PR comment](#ask) with `project=<issue or epic number>` in place of `slack=`,
+  so the hold shows on the PR and a later run knows where to look. Don't review the code. Then wait,
+  and stop once this PR is merged or closed:
   - **No reaction yet:** run the [decision watch](#wait-for-a-decision) on that message, with this
-    PR's number. When it returns, start this section again.
-  - **Denied:** a new vote is a new message, which a watch on the old one never sees. Every two hours
-    (`sleep 7200` in the background), start this section again, until the newest message about this
-    decision is approved or this PR is merged or closed. The reason, and what has to change, go only
+    PR's number and `--timeout 7200`. On `closed`, stop. On anything else, judge this PR's current
+    head against the [criteria](#what-to-flag) again, since a push can take it outside the question,
+    and start this section again.
+  - **Denied:** a new vote is a new message, which a watch on the old one never sees. Wait two hours
+    (`sleep 7200` in the background), then do the same. The reason, and what has to change, go only
     on the PR that asked.
+  - **Denied, and the PR that asked is merged or closed:** nobody will call a new vote there.
+    [Ask](#ask) from this PR, with the same `Covers:` line, and say what the denial asked for and
+    whether this PR answers it.
 - **No such message, or this PR decides something it didn't ask about:** [ask](#ask).
 - **You can't tell, because there is no Slack tool or the search failed:** the decision may already
   have been made, so don't ask yet. Hold the PR as under "Not approved yet". In the report, ask the
