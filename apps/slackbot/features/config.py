@@ -19,13 +19,14 @@ from slack_sdk.web import WebClient
 from sqlalchemy import and_, case, cast, false, select
 from sqlalchemy.dialects.postgresql import JSONB
 
-from features import db_admin
+from features import connect, db_admin
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities import constants
 from utilities.builders import send_error_response, update_submission_wait_view
 from utilities.constants import ALL_USERS_ARE_ADMINS
 from utilities.database.orm import SlackSettings
 from utilities.database.settings import settings_patch
-from utilities.database.special_queries import get_admin_users, make_user_admin
+from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     _parse_view_private_metadata,
     get_stored_workspace_settings,
@@ -52,6 +53,15 @@ def build_config_form(body: dict, client: WebClient, logger: Logger, context: di
             # user_is_admin = constants.PERMISSIONS[constants.ALL_PERMISSIONS] in user_permissions
             admin_users = get_admin_users(region_record.org_id, region_record.team_id)
             user_is_admin = any(u[0].id == slack_user.user_id for u in admin_users)
+            if region_record.org_id is not None and not admin_users:
+                try:
+                    connect.claim_first_admin(region_record.org_id, slack_user.user_id)
+                    user_is_admin = True
+                except F3ApiError as error:
+                    # Someone else may have become the first admin since the list was read.
+                    admin_users = get_admin_users(region_record.org_id, region_record.team_id)
+                    if error.status_code != 409 or not admin_users:
+                        raise
 
         if user_is_admin:
             config_form = copy.deepcopy(forms.CONFIG_FORM)
@@ -60,9 +70,6 @@ def build_config_form(body: dict, client: WebClient, logger: Logger, context: di
         else:
             if region_record.org_id is None:
                 config_form = copy.deepcopy(forms.CONFIG_NO_ORG_FORM)
-            elif len(admin_users) == 0:
-                make_user_admin(region_record.org_id, slack_user.user_id)
-                config_form = copy.deepcopy(forms.CONFIG_FORM)
             else:
                 config_form = copy.deepcopy(forms.CONFIG_NO_PERMISSIONS_FORM)
                 config_form.blocks[1].label += " Your region's admin users are: "

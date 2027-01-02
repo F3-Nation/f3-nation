@@ -86,7 +86,8 @@ role. Without either, every save fails and nothing is stored.
 - Noticing that the admins changed while the form was open. The save compares
   the ticked members with the admins at that moment, so an admin added in the
   meantime is removed, and a removed one who is still ticked is added back.
-- Creating a region and granting its first admin.
+- How a region gets its first admin. See
+  [Connecting a Slack workspace to a region](slack-region-connection.md).
 
 ## 7. Critical-path test cases
 

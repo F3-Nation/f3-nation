@@ -657,32 +657,6 @@ def get_admin_users(org_id: int, slack_team_id: str) -> List[tuple[User, SlackUs
         return query.all()
 
 
-def make_user_admin(org_id: int, user_id: int) -> None:
-    with get_session() as session:
-        # Check if the user is already an admin
-        existing_admin = (
-            session.query(Role_x_User_x_Org)
-            .filter(Role_x_User_x_Org.user_id == user_id, Role_x_User_x_Org.org_id == org_id)
-            .join(Role, Role.id == Role_x_User_x_Org.role_id)
-            .filter(Role.name == "admin")
-            .first()
-        )
-        if existing_admin:
-            return  # User is already an admin
-
-        # Create a new admin role if it doesn't exist
-        admin_role = session.query(Role).filter(Role.name == "admin").first()
-        if not admin_role:
-            admin_role = Role(name="admin")
-            session.add(admin_role)
-            session.commit()
-
-        # Assign the admin role to the user
-        new_admin = Role_x_User_x_Org(user_id=user_id, org_id=org_id, role_id=admin_role.id)
-        session.add(new_admin)
-        session.commit()
-
-
 @dataclass
 class MissingBackblastQuery:
     event: EventInstance

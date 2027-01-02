@@ -2,7 +2,7 @@ import copy
 import os
 from logging import Logger
 
-from f3_data_models.models import Org, Org_Type, Org_x_SlackSpace, Role, Role_x_User_x_Org, SlackSpace
+from f3_data_models.models import Org_x_SlackSpace, SlackSpace
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
@@ -11,13 +11,10 @@ from scripts.calendar_images import generate_calendar_images
 from scripts.q_lineups import send_lineups
 from scripts.update_slack_users import update_slack_users
 from utilities.database.orm import SlackSettings
-from utilities.database.settings import settings_patch
 from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     MapUpdateData,
     # current_date_cst,
-    get_region_record,
-    get_user,
     safe_convert,
     safe_get,
     trigger_map_revalidation,
@@ -69,24 +66,6 @@ def handle_slack_user_refresh(
     region_record: SlackSettings,
 ):
     update_slack_users(force=True)
-
-
-def handle_make_admin(
-    body: dict,
-    client: WebClient,
-    logger: Logger,
-    context: dict,
-    region_record: SlackSettings,
-):
-    slack_user_id = safe_get(body, "user", "id")
-    user = get_user(slack_user_id, region_record, client, logger)
-    DbManager.create_record(
-        Role_x_User_x_Org(
-            user_id=user.user_id,
-            org_id=region_record.org_id,
-            role_id=1,
-        )
-    )
 
 
 def handle_ao_lineups(
@@ -170,52 +149,6 @@ def handle_trigger_map_revalidation(
         callback_id=actions.DB_ADMIN_CALLBACK_ID,
         title_text="DB Admin",
         submit_button_text="Send Announcement",
-    )
-
-
-def handle_make_org(
-    body: dict,
-    client: WebClient,
-    logger: Logger,
-    context: dict,
-    region_record: SlackSettings,
-):
-    team_id = safe_get(body, "team", "id") or safe_get(body, "team_id")
-    region_record: SlackSettings = get_region_record(team_id, body, context, client, logger)
-    # Create a new region org record
-    org_record: Org = DbManager.create_record(
-        Org(
-            org_type=Org_Type.region,
-            name="My Region",
-            is_active=True,
-        )
-    )
-    # Connect the new org to the Slack space
-    if team_id:
-        slack_space_record = DbManager.find_first_record(SlackSpace, [SlackSpace.team_id == team_id])
-        if slack_space_record:
-            connect_record = Org_x_SlackSpace(
-                org_id=org_record.id,
-                slack_space_id=slack_space_record.id,
-            )
-            DbManager.create_record(connect_record)
-        # Update the slack space record with the new org
-        region_record.org_id = org_record.id
-        DbManager.update_records(
-            cls=SlackSpace,
-            filters=[SlackSpace.team_id == region_record.team_id],
-            fields={SlackSpace.settings: settings_patch(region_record, ["org_id"])},
-        )
-    # Make the current user an admin of the new org
-    slack_user_id = safe_get(body, "user", "id")
-    user_id = get_user(slack_user_id, region_record, client, logger).user_id
-    admin_role_id = DbManager.find_first_record(Role, filters=[Role.name == "admin"]).id
-    DbManager.create_record(
-        Role_x_User_x_Org(
-            user_id=user_id,
-            org_id=org_record.id,
-            role_id=admin_role_id,
-        )
     )
 
 

@@ -1,13 +1,15 @@
 import os
 import sys
 from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-from features import config
+from features import config, connect
+from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError
 from utilities import constants
 from utilities.database.orm import SlackSettings
 from utilities.slack import actions
@@ -238,3 +240,52 @@ def test_missing_stored_settings_do_not_offer_cached_reminder_choice(monkeypatch
     config.build_config_general_form(body, client, MagicMock(), {}, SlackSettings(team_id="T1"))
     client.views_push.assert_not_called()
     assert client.chat_postMessage.call_args.kwargs["channel"] == "U1"
+
+
+ADMIN = (SimpleNamespace(id=8, f3_name="Synthetic Admin"), SimpleNamespace(slack_id="U_ADMIN"))
+
+
+def _open_settings(monkeypatch, *, admins, api_error=None):
+    """Opens settings as F3 user 7. ``admins`` is what each read of the region's admins returns, in order."""
+    monkeypatch.setattr(config, "ALL_USERS_ARE_ADMINS", False)
+    monkeypatch.setattr(config, "get_user", MagicMock(return_value=SimpleNamespace(user_id=7)))
+    monkeypatch.setattr(config, "get_admin_users", MagicMock(side_effect=admins))
+    api = MagicMock()
+    api.post.side_effect = api_error
+    monkeypatch.setattr(connect, "get_f3_api_client", lambda: api)
+    client = MagicMock()
+    body = {"text": "", "user_id": "U1", actions.LOADING_ID: "V_LOADING"}
+    config.build_config_form(body, client, MagicMock(), {}, SlackSettings(team_id="T1", org_id=42))
+    return api, str(client.views_update.call_args.kwargs["view"])
+
+
+def test_opening_settings_in_a_region_with_no_admin_claims_the_role(monkeypatch):
+    api, view = _open_settings(monkeypatch, admins=[[]])
+
+    api.post.assert_called_once_with("/v1/org/region/42/first-admin", json={}, acting_user_id=7)
+    assert actions.REGION_INFO_BUTTON in view
+
+
+def test_opening_settings_in_a_region_with_an_admin_claims_nothing(monkeypatch):
+    api, view = _open_settings(monkeypatch, admins=[[ADMIN]])
+
+    api.post.assert_not_called()
+    assert "<@U_ADMIN>" in view
+    assert actions.REGION_INFO_BUTTON not in view
+
+
+def test_losing_the_claim_to_someone_else_shows_who_the_admin_is(monkeypatch):
+    _, view = _open_settings(monkeypatch, admins=[[], [ADMIN]], api_error=F3ApiError(409, '{"code": "CONFLICT"}'))
+
+    assert "<@U_ADMIN>" in view
+    assert actions.REGION_INFO_BUTTON not in view
+
+
+@pytest.mark.parametrize(
+    "error",
+    [F3ApiError(409, '{"code": "CONFLICT"}'), F3ApiAuthError(401, '{"code": "UNAUTHORIZED"}'), F3ApiError(500, "")],
+)
+def test_a_claim_that_leaves_the_region_without_an_admin_is_raised(monkeypatch, error):
+    with pytest.raises(F3ApiError) as raised:
+        _open_settings(monkeypatch, admins=[[], []], api_error=error)
+    assert raised.value is error

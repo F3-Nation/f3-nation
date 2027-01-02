@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from features import connect
+from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError
 from utilities.database.orm import SlackSettings
 
 
@@ -169,7 +170,7 @@ def test_approve_uses_requester_workspace_client_without_admin_context(monkeypat
         MagicMock(side_effect=[requester_space, SimpleNamespace(id=3)]),
     )
     monkeypatch.setattr(connect.DbManager, "get", MagicMock(return_value=SimpleNamespace(id=7)))
-    monkeypatch.setattr(connect.DbManager, "create_record", MagicMock())
+    monkeypatch.setattr(connect.DbManager, "create_or_ignore", MagicMock())
     monkeypatch.setattr(connect.DbManager, "update_records", MagicMock())
     monkeypatch.setattr(
         connect,
@@ -178,6 +179,7 @@ def test_approve_uses_requester_workspace_client_without_admin_context(monkeypat
     )
     get_user = MagicMock(return_value=SimpleNamespace(user_id=22))
     monkeypatch.setattr(connect, "get_user", get_user)
+    monkeypatch.setattr(connect, "get_f3_api_client", MagicMock())
     monkeypatch.setattr(connect, "update_local_region_records", MagicMock())
     client_factory = MagicMock()
     monkeypatch.setattr(connect, "slack_client_for_team", client_factory)
@@ -207,7 +209,8 @@ def test_approve_uses_requester_workspace_client_without_admin_context(monkeypat
     )
 
     client_factory.assert_called_once_with("TREQUESTER")
-    assert get_user.call_args.args[2] is client_factory.return_value
+    requester_lookup = next(call for call in get_user.call_args_list if call.args[0] == "U_REQUESTER")
+    assert requester_lookup.args[2] is client_factory.return_value
     patch = connect.DbManager.update_records.call_args.kwargs["fields"][connect.SlackSpace.settings]
     assert patch.right.clause.value == {"migration_date": "2026-10-23", "org_id": 7}
     assert client_factory.return_value.chat_postMessage.call_args.kwargs["channel"] == "U_REQUESTER"
@@ -327,7 +330,7 @@ def test_approve_unlinked_requester_does_not_connect_workspace(monkeypatch):
     assert get_user.call_args.args[1].org_id == 7
     assert get_user.call_args.args[1].team_id == "TREQUESTER"
     assert get_user.call_args.args[2] is client_factory.return_value
-    db_manager.create_record.assert_not_called()
+    db_manager.create_or_ignore.assert_not_called()
     db_manager.update_records.assert_not_called()
     client_factory.return_value.chat_postMessage.assert_not_called()
 
@@ -347,7 +350,7 @@ def test_approve_without_installed_requester_client_notifies_admin_and_does_not_
 
     notify.assert_called_once()
     logger.warning.assert_called_once_with("Unable to resolve requester workspace credentials for connection approval.")
-    db_manager.create_record.assert_not_called()
+    db_manager.create_or_ignore.assert_not_called()
     db_manager.update_records.assert_not_called()
 
 
@@ -369,14 +372,24 @@ def _approval_body():
     }
 
 
+F3_USER_IDS = {("TADMIN", "U_ADMIN"): 11, ("TREQUESTER", "U_REQUESTER"): 22}
+
+
+def _get_user_by_workspace(slack_user_id, region_record, client, logger):
+    """Each person is linked only in their own workspace, so a lookup in the wrong one fails."""
+    return SimpleNamespace(
+        user_id=F3_USER_IDS[(region_record.team_id, slack_user_id)], user_name=f"Synthetic {slack_user_id}"
+    )
+
+
 def _patch_approval_flow(monkeypatch, requester_client):
     requester_space = SimpleNamespace(settings={"team_id": "TREQUESTER", "org_id": 1}, id=12)
     monkeypatch.setattr(connect, "_get_requester_slack_space", lambda team: requester_space)
     monkeypatch.setattr(connect.DbManager, "get", MagicMock(return_value=SimpleNamespace(id=7)))
-    monkeypatch.setattr(connect.DbManager, "find_first_record", MagicMock(return_value=SimpleNamespace(id=3)))
-    monkeypatch.setattr(connect.DbManager, "create_record", MagicMock())
+    monkeypatch.setattr(connect.DbManager, "create_or_ignore", MagicMock())
     monkeypatch.setattr(connect.DbManager, "update_records", MagicMock())
-    monkeypatch.setattr(connect, "get_user", MagicMock(return_value=SimpleNamespace(user_id=22)))
+    monkeypatch.setattr(connect, "get_user", _get_user_by_workspace)
+    monkeypatch.setattr(connect, "get_f3_api_client", MagicMock())
     monkeypatch.setattr(connect, "update_local_region_records", MagicMock())
     clients = {"TREQUESTER": requester_client}
     return clients
@@ -538,3 +551,149 @@ def test_approved_admin_team_unset_skips_message_update(monkeypatch):
 
     requester_client.chat_update.assert_not_called()
     update_local.assert_called_once()
+
+
+def _approve(monkeypatch, *, api_error=None, acts_for_users=True):
+    """Runs an approval and returns what each step was called with, plus one log of the order they ran in."""
+    requester_client, admin_client, callback_client = MagicMock(), MagicMock(), MagicMock()
+    _patch_approval_flow(monkeypatch, requester_client)
+    clients = {"T_ADMIN": admin_client, "TREQUESTER": requester_client}
+    monkeypatch.setattr(connect, "slack_client_for_team", lambda team_id, **kw: clients.get(team_id))
+    monkeypatch.setenv("ADMIN_TEAM_ID", "T_ADMIN")
+    api = MagicMock(acts_for_users=acts_for_users)
+    api.patch.side_effect = api_error
+    monkeypatch.setattr(connect, "get_f3_api_client", lambda: api)
+    steps = MagicMock()
+    steps.attach_mock(api.patch, "grant")
+    steps.attach_mock(connect.DbManager.create_or_ignore, "connect")
+    steps.attach_mock(connect.DbManager.update_records, "save_settings")
+    run = SimpleNamespace(
+        api=api, steps=steps, requester_client=requester_client, admin_client=admin_client, client=callback_client
+    )
+    run.handle = lambda: connect.handle_approve_connection(
+        _approval_body(), callback_client, MagicMock(), {}, SlackSettings(team_id="TADMIN")
+    )
+    return run
+
+
+def _assert_nothing_connected(run):
+    assert [name for name, *_ in run.steps.mock_calls] == ["grant"]
+    run.requester_client.chat_postMessage.assert_not_called()
+    run.admin_client.chat_update.assert_not_called()
+
+
+def test_approval_makes_the_requester_an_admin_as_the_approver_then_connects(monkeypatch):
+    run = _approve(monkeypatch)
+
+    run.handle()
+
+    assert [name for name, *_ in run.steps.mock_calls] == ["grant", "connect", "save_settings"]
+    run.api.patch.assert_called_once_with(
+        "/v1/org/region/7",
+        json={"admins": {"managedUserIds": [22], "adminUserIds": [22]}},
+        acting_user_id=11,
+    )
+    model, [link] = connect.DbManager.create_or_ignore.call_args.args
+    assert model is connect.Org_x_SlackSpace
+    assert (link.org_id, link.slack_space_id) == (7, 12)
+
+
+@pytest.mark.parametrize(
+    "error, inactive, expected",
+    [
+        (F3ApiAuthError(401, '{"code": "UNAUTHORIZED"}'), [], connect.APPROVER_NOT_ADMIN),
+        (F3ApiAuthError(401, '{"code": "ACTING_USER_INVALID"}'), [], connect.APPROVER_INACTIVE),
+        (F3ApiError(400, '{"code": "BAD_REQUEST"}'), ["Synthetic"], connect.REQUESTER_INACTIVE),
+        (F3ApiError(409, '{"code": "CONFLICT"}'), [], connect.APPROVAL_CONFLICT),
+    ],
+)
+def test_a_refused_grant_tells_the_approver_why_and_connects_nothing(monkeypatch, error, inactive, expected):
+    run = _approve(monkeypatch, api_error=error)
+    monkeypatch.setattr(connect, "inactive_user_names", lambda users: inactive)
+
+    run.handle()
+
+    _assert_nothing_connected(run)
+    message = run.client.chat_postMessage.call_args.kwargs
+    assert (message["channel"], message["text"]) == ("U_ADMIN", expected)
+
+
+@pytest.mark.parametrize(
+    "error, acts_for_users",
+    [
+        (F3ApiError(500, ""), True),
+        (F3ApiError(0, "timed out"), True),
+        (F3ApiError(400, '{"code": "BAD_REQUEST"}'), True),
+        (F3ApiAuthError(401, '{"code": "ACTING_USER_NOT_ALLOWED"}'), True),
+        (F3ApiAuthError(401, '{"code": "UNAUTHORIZED"}'), False),
+    ],
+)
+def test_a_fault_while_granting_is_raised_and_connects_nothing(monkeypatch, error, acts_for_users):
+    run = _approve(monkeypatch, api_error=error, acts_for_users=acts_for_users)
+    monkeypatch.setattr(connect, "inactive_user_names", lambda users: [])
+
+    with pytest.raises(F3ApiError) as raised:
+        run.handle()
+
+    assert raised.value is error
+    _assert_nothing_connected(run)
+
+
+def _select_region_locally(monkeypatch, api_error=None):
+    monkeypatch.setattr(connect, "LOCAL_DEVELOPMENT", True)
+    client = MagicMock()
+    _patch_approval_flow(monkeypatch, client)
+    monkeypatch.setattr(connect, "slack_client_for_team", lambda team_id, **kw: client)
+    monkeypatch.delenv("ADMIN_TEAM_ID", raising=False)
+    monkeypatch.setattr(connect.DbManager, "find_first_record", _org_42_named("Region 42"))
+    monkeypatch.setattr(connect.DbManager, "get", MagicMock(return_value=SimpleNamespace(id=42)))
+    api = MagicMock()
+    api.post.side_effect = api_error
+    monkeypatch.setattr(connect, "get_f3_api_client", lambda: api)
+    steps = MagicMock()
+    steps.attach_mock(connect.DbManager.create_or_ignore, "connect")
+    steps.attach_mock(connect.DbManager.update_records, "save_settings")
+    steps.attach_mock(api.post, "claim")
+    body = {
+        "team": {"id": "TREQUESTER", "domain": "synthetic"},
+        "user": {"id": "U_REQUESTER"},
+        "view": {
+            "id": "V2",
+            "previous_view_id": "V1",
+            "state": {
+                "values": {
+                    connect.SELECT_REGION: {
+                        connect.SELECT_REGION: {
+                            "type": "external_select",
+                            "selected_option": {"text": {"type": "plain_text", "text": "Region 42"}, "value": "42"},
+                        }
+                    },
+                    connect.MIGRATION_DATE: {
+                        connect.MIGRATION_DATE: {"type": "datepicker", "selected_date": "2026-10-23"}
+                    },
+                }
+            },
+        },
+    }
+    connect.handle_existing_region_selection(body, client, MagicMock(), {}, SlackSettings(team_id="TREQUESTER"))
+    return steps, api, client
+
+
+def test_local_development_connects_then_makes_the_requester_the_first_admin(monkeypatch):
+    steps, api, client = _select_region_locally(monkeypatch)
+
+    assert [name for name, *_ in steps.mock_calls] == ["connect", "save_settings", "claim"]
+    api.post.assert_called_once_with("/v1/org/region/42/first-admin", json={}, acting_user_id=22)
+    api.patch.assert_not_called()
+    assert "automatically approved" in str(client.views_update.call_args.kwargs["view"].to_dict())
+
+
+def test_local_development_still_connects_a_region_that_has_an_admin(monkeypatch):
+    _, _, client = _select_region_locally(monkeypatch, api_error=F3ApiError(409, '{"code": "CONFLICT"}'))
+
+    assert "automatically approved" in str(client.views_update.call_args.kwargs["view"].to_dict())
+
+
+def test_local_development_reports_a_failed_claim(monkeypatch):
+    with pytest.raises(F3ApiError):
+        _select_region_locally(monkeypatch, api_error=F3ApiError(500, ""))

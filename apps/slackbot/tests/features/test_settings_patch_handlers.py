@@ -1,12 +1,11 @@
 """Settings handlers preserve delivery state owned by the calendar worker."""
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from f3_data_models.models import SlackSpace
 
-from features import achievements, custom_fields, db_admin, reporting, special_events
+from features import achievements, custom_fields, reporting, special_events
 from utilities.database.orm import SlackSettings
 from utilities.slack import actions
 
@@ -20,7 +19,7 @@ def _radio(value):
 
 
 @pytest.mark.parametrize(
-    "handler", ["reporting", "special_events", "custom_add", "custom_delete", "custom_menu", "achievements", "make_org"]
+    "handler", ["reporting", "special_events", "custom_add", "custom_delete", "custom_menu", "achievements"]
 )
 def test_handlers_patch_only_their_owned_settings(monkeypatch, handler):
     record = SlackSettings(
@@ -82,7 +81,7 @@ def test_handlers_patch_only_their_owned_settings(monkeypatch, handler):
         )
         assert record.custom_fields["Distance"]["enabled"] is False
         expected = {"custom_fields": record.custom_fields}
-    elif handler == "achievements":
+    else:
         body = _body(
             {
                 achievements.ACHIEVEMENT_CONFIG_ENABLE: _radio("enabled"),
@@ -96,13 +95,6 @@ def test_handlers_patch_only_their_owned_settings(monkeypatch, handler):
             "achievement_channel": "C_BADGES",
             "achievement_send_option": "post_summary",
         }
-    else:
-        monkeypatch.setattr(db_admin, "get_region_record", MagicMock(return_value=record))
-        monkeypatch.setattr(db_admin, "get_user", MagicMock(return_value=SimpleNamespace(user_id=3)))
-        monkeypatch.setattr(db_admin.DbManager, "create_record", MagicMock(return_value=SimpleNamespace(id=7)))
-        monkeypatch.setattr(db_admin.DbManager, "find_first_record", MagicMock(return_value=SimpleNamespace(id=9)))
-        db_admin.handle_make_org({"team": {"id": "T1"}, "user": {"id": "U1"}}, MagicMock(), MagicMock(), {}, record)
-        expected = {"org_id": 7}
     writes.assert_called_once()
     patch = writes.call_args.kwargs["fields"][SlackSpace.settings]
     assert patch.right.clause.value == expected

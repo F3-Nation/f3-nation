@@ -5,8 +5,9 @@
 
 ## Amendments
 
-| #   | Date | Amended by | What changed |
-| --- | ---- | ---------- | ------------ |
+| #   | Date       | Amended by                                  | What changed                                                                                                      |
+| --- | ---------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 1   | 2027-01-02 | [ADR 0012](0012-first-admin-of-a-region.md) | A member of a connected Slack workspace may take the admin role on a region with none, without `security.manage`. |
 
 ## Context
 
@@ -71,7 +72,7 @@ name.
   `security.manage` on the org, checked against a person: the signed-in
   caller, or the acting user of a delegated call. An API key acting as itself
   never satisfies it, whatever roles it holds, so no app's own grants stand
-  in for a person's. Managing API keys stays closed to every call made with a
+  in for a person's. _(see [Amendment 1](#amendments))_ Managing API keys stays closed to every call made with a
   key, delegated or not. This narrows
   [ADR 0006](0006-first-party-app-acts-for-a-user.md)'s rule that a call with
   no acting user is authorized by the key's own role grants.
@@ -139,7 +140,8 @@ rules allows it.
   bot gives someone reach across a region because of a position they hold on
   one AO, the API gives them only that AO. A region that wants the wider reach
   grants a role on the region.
-- **Giving permissions needs a person who holds `security.manage`.** Someone
+- **Giving permissions needs a person who holds `security.manage`.**
+  _(see [Amendment 1](#amendments))_ Someone
   who assigns permission-granting positions today without it needs an admin
   to do it. An app that grants roles or assigns such positions as itself must
   first move those calls to calls made on behalf of the person, and the Slack

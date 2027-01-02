@@ -401,6 +401,15 @@
       "scope": ["apps/slackbot/**"]
     },
     {
+      "path": "docs/specs/slack-region-connection.md",
+      "description": "Feature spec: approving a workspace's connection to a region, and how a region gets its first admin. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "apps/slackbot/**",
+        "packages/api/src/lib/region-details*",
+        "packages/api/src/router/org*"
+      ]
+    },
+    {
       "path": "docs/specs/slack-region-settings.md",
       "description": "Feature spec: region details and the admin list saved from Slack through the API. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": [
