@@ -154,8 +154,17 @@ jobs:
           REF: ${{ inputs.ref }}
           TAG_PREFIX: ${{ inputs.tag_prefix }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The ref this run was dispatched from. When it is a tag it must
+          # be the tag being deployed, or the run is listed under one
+          # release while building another.
+          RUN_REF_TYPE: ${{ github.ref_type }}
+          RUN_REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ "${REF}" != "${TAG_PREFIX}"* ]]; then
+          if [[ "${RUN_REF_TYPE}" == "tag" && "${RUN_REF_NAME}" != "${REF}" ]]; then
+              echo "::error::run was dispatched from tag '${RUN_REF_NAME}' but the tag input is '${REF}'; dispatch it from '${REF}' or from a branch"
+              exit 1
+            fi
+            if [[ "${REF}" != "${TAG_PREFIX}"* ]]; then
             echo "::error::ref '${REF}' does not start with expected tag prefix '${TAG_PREFIX}'"
             exit 1
           fi
