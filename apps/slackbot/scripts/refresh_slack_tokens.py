@@ -40,6 +40,8 @@ def refresh_expiring_tokens() -> dict[str, int]:
     - `skipped`: the expiry is unchanged (the lock timed out, or the save guard
       or Slack's rotator left the token as it was), or the row no longer holds
       a token.
+    - `blocked`: Slack already rejected these credentials. Only the first
+      rejection counts as a failure.
     - `failed`: refreshing raised. Each failure is logged with the error type
       only, as `slack.token.refresh_failed` or `slack.token.decrypt_failed`.
 
@@ -52,13 +54,13 @@ def refresh_expiring_tokens() -> dict[str, int]:
     cutoff = datetime.fromtimestamp(time.time() + SWEEP_WINDOW_MINUTES * 60, tz=timezone.utc)
     with session_scope() as session:
         rows = session.execute(
-            select(SlackSpace.team_id, SlackSpace.bot_token_expires_at)
+            select(SlackSpace.team_id, SlackSpace.bot_token_expires_at, SlackSpace.bot_refresh_blocked_at)
             .where(SlackSpace.bot_token_expires_at.is_not(None), SlackSpace.bot_token_expires_at < cutoff)
             .order_by(SlackSpace.team_id)
         ).all()
-        due = [(row.team_id, _to_epoch(row.bot_token_expires_at)) for row in rows]
+        due = [(row.team_id, _to_epoch(row.bot_token_expires_at)) for row in rows if row.bot_refresh_blocked_at is None]
 
-    counts = {"refreshed": 0, "failed": 0, "skipped": 0}
+    counts = {"refreshed": 0, "failed": 0, "skipped": 0, "blocked": len(rows) - len(due)}
     for team_id, old_expiry in due:
         try:
             bot = refresh_if_needed(team_id, minutes_before_expiration=SWEEP_WINDOW_MINUTES, path="sweep")

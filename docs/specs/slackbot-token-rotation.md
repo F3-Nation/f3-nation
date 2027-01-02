@@ -50,6 +50,8 @@ needs to authorize and rotate. The exact column names are the builder's call:
   for the API.
 - The access token's expiry. Null means a long-lived, non-rotating token.
 - The refresh token, encrypted. Null for non-rotating tokens.
+- `bot_refresh_blocked_at` and `bot_refresh_error`: the UTC timestamp and
+  Slack error code of a terminal renewal rejection, null otherwise.
 - `bot_id`, `bot_user_id` and the bot scopes, so the store can rebuild Bolt's
   `Bot` object.
 
@@ -84,7 +86,8 @@ All refresh paths share one function:
 1. Open a transaction and take
    `pg_advisory_xact_lock` on a key derived from the team ID, with a lock
    timeout.
-2. Re-read the row. If the token no longer expires within the refresh window,
+2. Re-read the row. Both the initial token lookup and this locked read
+   return no bot for a blocked installation. If the token no longer expires within the refresh window,
    another process already refreshed it, so return the stored token.
 3. Otherwise call `TokenRotator` with the decrypted refresh token, write the
    new access token, expiry and encrypted refresh token, and commit. Committing
@@ -155,7 +158,7 @@ refreshes earlier than its window.
   second THEN rows encrypted with it still decrypt, and the next refresh writes
   them with the first key.
 - **AC-8** — GIVEN workspaces whose tokens expire within 3 hours WHEN the
-  hourly job starts THEN each is refreshed before the job's other scripts run.
+  hourly job starts THEN each unblocked token is refreshed before the job's other scripts run.
   A failure for one workspace is logged and does not stop the others or the
   rest of the job; once every script has run, the job exits non-zero. The
   Cloud Run job is deployed with no task retries, so that exit never reruns
@@ -234,6 +237,16 @@ refreshes earlier than its window.
   unchanged. GIVEN a row the newest key alone can't decrypt WHEN the CLI runs
   in check mode THEN it prints that team ID, writes nothing and exits
   non-zero.
+- **AC-20** — GIVEN a renewal response with HTTP 200, `ok: false` and
+  `invalid_refresh_token`, `app_uninstalled` or `tokens_revoked` THEN the
+  first rejection logs a failure and blocks the installation under its lock.
+  A sweep that encounters the rejection fails after completing its other work.
+  Later sweeps count the block separately without failing. Bolt and Python
+  clients, including member sync, do not use the rejected credentials.
+  Timeouts, rate limits, server errors, failed writes and decryption errors
+  do not establish a block. A rejected or rolled-back save leaves the block
+  intact. Saving a different access token and a refresh token under the
+  expiry guard clears both fields in the same transaction.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -333,8 +346,8 @@ values, refresh tokens or key material, only the team ID.
 - `slack.token.lock_timeout`: team ID, path. Logged at WARNING when a
   refresh, or a retry saving rotated tokens, times out waiting for the
   workspace's lock.
-- `slack.token.sweep_complete`: counts of workspaces refreshed, skipped and
-  failed by the hourly sweep; WARNING when any failed, INFO otherwise.
+- `slack.token.sweep_complete`: counts of workspaces refreshed, skipped,
+  failed and already blocked (`blocked`) at selection; WARNING when any failed, INFO otherwise.
 - `slack.token.revoked_retry`: team ID, whether the retry succeeded.
 - `slack.token.decrypt_failed`: team ID.
 - `slack.token.admin_team_missing`: whether `ADMIN_TEAM_ID` is unset or its

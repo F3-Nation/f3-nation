@@ -237,6 +237,11 @@ export const slackSpaces = pgTable(
       withTimezone: true,
       mode: "string",
     }),
+    botRefreshBlockedAt: timestamp("bot_refresh_blocked_at", {
+      withTimezone: true,
+      mode: "string",
+    }),
+    botRefreshError: varchar("bot_refresh_error"),
     botRefreshTokenEncrypted: text("bot_refresh_token_encrypted"),
     settings: jsonb().$type<SlackSpacesMeta>(),
     created: timestamp({ mode: "string" })

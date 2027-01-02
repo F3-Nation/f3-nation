@@ -429,6 +429,8 @@ class SlackSpace(Base):
     bot_user_id: Mapped[Optional[str]]
     bot_scopes: Mapped[Optional[str]]
     bot_token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    bot_refresh_blocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    bot_refresh_error: Mapped[Optional[str]] = mapped_column(VARCHAR)
     bot_refresh_token_encrypted: Mapped[Optional[str]] = mapped_column(TEXT)
     settings: Mapped[Optional[Dict[str, Any]]]
     created: Mapped[dt_create]

@@ -101,6 +101,17 @@ def _log(level: int, event: str, team_id: str, **fields) -> None:
     logger.log(level, event, extra={"json_fields": {"event": event, "team_id": team_id, **fields}})
 
 
+def _terminal_refresh_error(error: Exception) -> Optional[str]:
+    api_error = error.api_error if isinstance(error, SlackTokenRotationError) else error
+    if not isinstance(api_error, SlackApiError):
+        return None
+    response = api_error.response
+    if getattr(response, "status_code", None) != 200 or response.get("ok") is not False:
+        return None
+    code = response.get("error")
+    return code if code in ("invalid_refresh_token", "app_uninstalled", "tokens_revoked") else None
+
+
 def _error_fields(error: Exception) -> dict:
     """The exception type and Slack error code only: slack_sdk messages can embed request data."""
     name = type(error).__name__
@@ -211,6 +222,10 @@ def locked_row(team_id: str) -> Iterator[Optional[SlackSpace]]:
 
 def _guard_allows(row: SlackSpace, bot: Bot) -> bool:
     """A null stored expiry never blocks; a rotating token is replaced only by one expiring no earlier."""
+    if row.bot_refresh_blocked_at is not None and (
+        not bot.bot_token or bot.bot_token == row.bot_token or not bot.bot_refresh_token
+    ):
+        return False
     stored = _to_epoch(row.bot_token_expires_at)
     if stored is None:
         return True
@@ -219,6 +234,8 @@ def _guard_allows(row: SlackSpace, bot: Bot) -> bool:
 
 def _write(row: SlackSpace, bot: Bot) -> None:
     row.bot_token = bot.bot_token
+    row.bot_refresh_error = None
+    row.bot_refresh_blocked_at = None
     # Keep stored IDs and scopes when the offered bot lacks them, as one rebuilt from a row that never stored them does.
     if bot.bot_id:
         row.bot_id = bot.bot_id
@@ -308,10 +325,10 @@ def save_bot_locked(
 
 
 def load_bot(team_id: str) -> Optional[Bot]:
-    """Read the stored token without locking, refreshing or decrypting."""
+    """Read an unblocked token without locking, refreshing or decrypting."""
     with session_scope() as session:
         row = session.scalars(select(SlackSpace).where(SlackSpace.team_id == team_id)).one_or_none()
-        if row is None or not row.bot_token:
+        if row is None or not row.bot_token or row.bot_refresh_blocked_at is not None:
             return None
         return _bot_from_row(row)
 
@@ -342,7 +359,7 @@ def refresh_if_needed(team_id: str, *, minutes_before_expiration: int, path: str
     unsaved: Optional[Tuple[Bot, str]] = None
     try:
         with _locked(team_id) as (session, row):
-            if row is None or not row.bot_token:
+            if row is None or not row.bot_token or row.bot_refresh_blocked_at is not None:
                 return None
             stored = _bot_from_row(row)
             if not _due(stored, minutes_before_expiration):
@@ -359,13 +376,23 @@ def refresh_if_needed(team_id: str, *, minutes_before_expiration: int, path: str
 
             rotating = _bot_from_row(row)
             rotating.bot_refresh_token = refresh_token
+            rejection = None
             try:
                 rotated = _rotator().perform_bot_token_rotation(
                     bot=rotating, minutes_before_expiration=minutes_before_expiration
                 )
             except Exception as e:
+                code = _terminal_refresh_error(e)
                 log_refresh_failure(team_id, e, path=path)
-                raise
+                if code is None:
+                    raise
+                row.bot_refresh_blocked_at = datetime.now(timezone.utc)
+                row.bot_refresh_error = code
+                rejection = e
+            if rejection is not None:
+                # Commit under the lock, outside the handler so a save error cannot chain Slack's response.
+                _flush(session, team_id, path, commit=True)
+                raise rejection
             if rotated is None:
                 return stored
             if rotated.bot_refresh_token is None:
