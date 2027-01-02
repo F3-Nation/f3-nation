@@ -11,6 +11,8 @@ os.environ["GCS_EMULATOR_HOST"] = ""
 # developer's staging or production settings from attaching a real client during
 # collection; the error-tracking tests set their own environment and a stub client.
 os.environ["SLACKBOT_ENV"] = "test"
+# Outside production, importing main or the job stops without an API base URL.
+os.environ["F3_API_BASE_URL"] = "http://api.test"
 
 # Registered here, not in each test module, so the session-scoped container
 # starts once per run rather than once per module that imports the fixtures.

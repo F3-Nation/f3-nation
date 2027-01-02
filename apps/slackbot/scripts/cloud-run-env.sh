@@ -167,6 +167,14 @@ for var in "${ENV_FILE_VARS[@]}" "${!SECRET_MAP[@]}"; do
   fi
 done
 
+# The bot refuses to create its API client without this outside production.
+api_base_url="${F3_API_BASE_URL:-}"
+if [[ "$SLACKBOT_DEPLOYMENT_ENV" != "production" && -z "${api_base_url//[[:space:]]/}" ]]; then
+  echo "Error: F3_API_BASE_URL is required when --env is $ENV_NAME."
+  exit 1
+fi
+unset api_base_url
+
 # Validate SLACK_TOKEN_ENCRYPTION_KEY before any cloud call. A pushed bad value
 # makes every stored refresh token unreadable. Each comma-separated entry must
 # have a Fernet key's shape (32 bytes, url-safe base64); a placeholder fails.
@@ -374,11 +382,12 @@ done
 
 # Per-environment env vars (from env file, not secrets)
 # --update-env-vars never removes a key, so an unset ADMIN_TEAM_ID,
-# F3_API_ACT_FOR_USERS, POSTHOG_KEY or POSTHOG_HOST goes to --remove-env-vars.
-# Clearing the act-for-users flag turns that off. Clearing the PostHog key
-# turns error reporting off; clearing the host returns reports to the PostHog
-# default.
-OPTIONAL_ENV_VARS=(ADMIN_TEAM_ID F3_API_ACT_FOR_USERS POSTHOG_KEY POSTHOG_HOST)
+# F3_API_BASE_URL, F3_API_ACT_FOR_USERS, POSTHOG_KEY or POSTHOG_HOST goes to
+# --remove-env-vars. Clearing the API base URL returns the production bot to
+# https://api.f3nation.com. Clearing the act-for-users flag turns that off.
+# Clearing the PostHog key turns error reporting off; clearing the host returns
+# reports to the PostHog default.
+OPTIONAL_ENV_VARS=(ADMIN_TEAM_ID F3_API_BASE_URL F3_API_ACT_FOR_USERS POSTHOG_KEY POSTHOG_HOST)
 REMOVE_ENV_VARS=()
 for var in "${ENV_FILE_VARS[@]}"; do
   value="${!var:-}"

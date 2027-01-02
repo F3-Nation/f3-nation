@@ -4,6 +4,7 @@ import signal
 import pytest
 
 from infrastructure import error_tracking
+from infrastructure.api_client.client import check_api_base_url
 from scripts import hourly_runner
 
 
@@ -12,6 +13,7 @@ def runner(monkeypatch):
     events = []
     monkeypatch.setattr(hourly_runner, "configure_logging", lambda: events.append("configure"))
     monkeypatch.setattr(hourly_runner, "check_encryption_key", lambda: None)
+    monkeypatch.setattr(hourly_runner, "check_api_base_url", lambda: True)
     monkeypatch.setattr(hourly_runner, "flush_error_tracking", lambda: events.append("flush"))
     return events
 
@@ -20,6 +22,30 @@ def runner(monkeypatch):
 def test_hourly_runner_flushes_after_a_run(monkeypatch, runner, sweep_ok, code):
     monkeypatch.setattr(hourly_runner, "run_all_hourly_scripts", lambda **kwargs: runner.append("run") or sweep_ok)
     assert hourly_runner.main([]) == code
+    assert runner == ["configure", "run", "flush"]
+
+
+@pytest.mark.parametrize("base_url", [None, "", "   "])
+def test_hourly_runner_stops_without_an_api_base_url_outside_production(monkeypatch, runner, caplog, base_url):
+    monkeypatch.setattr(hourly_runner, "check_api_base_url", check_api_base_url)
+    monkeypatch.setattr(hourly_runner, "run_all_hourly_scripts", lambda **kwargs: runner.append("run") or True)
+    monkeypatch.setenv("SLACKBOT_ENV", "staging")
+    if base_url is None:
+        monkeypatch.delenv("F3_API_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("F3_API_BASE_URL", base_url)
+    with caplog.at_level(logging.ERROR):
+        assert hourly_runner.main([]) == 1
+    assert runner == ["configure", "flush"]
+    assert [record.getMessage() for record in caplog.records] == ["slack.f3_api.base_url_missing"]
+
+
+def test_hourly_runner_runs_without_an_api_base_url_in_production(monkeypatch, runner):
+    monkeypatch.setattr(hourly_runner, "check_api_base_url", check_api_base_url)
+    monkeypatch.setattr(hourly_runner, "run_all_hourly_scripts", lambda **kwargs: runner.append("run") or True)
+    monkeypatch.setenv("SLACKBOT_ENV", "production")
+    monkeypatch.delenv("F3_API_BASE_URL", raising=False)
+    assert hourly_runner.main([]) == 0
     assert runner == ["configure", "run", "flush"]
 
 

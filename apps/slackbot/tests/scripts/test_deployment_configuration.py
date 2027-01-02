@@ -160,7 +160,10 @@ def _run_cloud_run_env(
     secret_exists: bool,
     legacy_state: str = "absent",
     extra_env: dict | None = None,
+    api_base_url: str | None = "https://api.example.test",
 ):
+    if api_base_url is not None:
+        contents = f"F3_API_BASE_URL={api_base_url}\n{contents}"
     source_script = REPO_ROOT / "apps/slackbot/scripts/cloud-run-env.sh"
     scripts_dir = tmp_path / "scripts"
     scripts_dir.mkdir()
@@ -426,6 +429,27 @@ def test_missing_email_server_preserves_existing_secret_or_aborts_before_runtime
         assert result.returncode != 0
         assert "Failed to grant IAM access for secret email-server" in result.stdout
         assert not update_calls
+
+
+@pytest.mark.parametrize("api_base_url", [None, "", "   "])
+def test_staging_without_an_api_base_url_aborts_before_any_cloud_call(tmp_path: Path, api_base_url: str | None):
+    result, calls = _run_cloud_run_env(
+        tmp_path, "staging", "EMAIL_FROM=n@example.test\n", secret_exists=True, api_base_url=api_base_url
+    )
+    assert result.returncode != 0
+    assert "F3_API_BASE_URL is required" in result.stdout
+    assert calls == []
+
+
+def test_prod_without_an_api_base_url_still_updates(tmp_path: Path):
+    result, calls = _run_cloud_run_env(
+        tmp_path, "prod", "EMAIL_FROM=n@example.test\n", secret_exists=True, api_base_url=None
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    updates = [c for c in calls if c[:3] in (["run", "services", "update"], ["run", "jobs", "update"])]
+    assert len(updates) == 2
+    for call in updates:
+        assert "F3_API_BASE_URL" in call[call.index("--remove-env-vars") + 1].split(",")
 
 
 FERNET_KEY_A = "A" * 43 + "="

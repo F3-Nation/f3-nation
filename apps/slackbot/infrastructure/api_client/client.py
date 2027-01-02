@@ -8,10 +8,16 @@ dedicated connection so a deadline can interrupt an in-flight read.
 Required environment variable:
     F3_API_KEY  –  Bearer token / API key for the F3 Nation API.
 
+Required outside production:
+    F3_API_BASE_URL  –  The API to call. When ``SLACKBOT_ENV`` is
+                        ``production`` it defaults to
+                        https://api.f3nation.com; in any other environment
+                        an unset or blank value raises ``ValueError``
+                        rather than defaulting to the Production API.
+                        ``check_api_base_url`` applies the same rule at
+                        process start.
+
 Optional:
-    F3_API_BASE_URL  –  Override the base URL (defaults to
-                        https://api.f3nation.com).  Useful for local
-                        testing against a dev API instance.
     F3_API_ACT_FOR_USERS  –  ``true`` sends the acting user a caller names
                         (the ``acting-user-id`` header), so the API checks
                         that member's permissions and records them as the
@@ -24,6 +30,7 @@ Optional:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -33,12 +40,33 @@ from typing import Any
 import requests
 
 from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError, F3ApiNotFoundError
+from utilities.constants import is_production_deployment
 
 _DEFAULT_BASE_URL = "https://api.f3nation.com"
 _CLIENT_IDENTIFIER = "f3-nation-slack-bot"
 _DEFAULT_TIMEOUT_SECONDS = 8.0
 _SUGGESTION_REQUEST = Path(__file__).with_name("suggestion_request.py")
 _ACTING_USER_HEADER = "acting-user-id"
+
+logger = logging.getLogger(__name__)
+
+
+def _api_base_url_missing() -> bool:
+    """F3_API_BASE_URL is required, and unset or blank, because SLACKBOT_ENV is not production."""
+    return not os.environ.get("F3_API_BASE_URL", "").strip() and not is_production_deployment()
+
+
+def check_api_base_url() -> bool:
+    """Log `slack.f3_api.base_url_missing` at ERROR if F3ApiClient would refuse to start.
+
+    Call it at process start, so a deploy without F3_API_BASE_URL fails there
+    instead of at the first API call.
+    """
+    if _api_base_url_missing():
+        event = "slack.f3_api.base_url_missing"
+        logger.error(event, extra={"json_fields": {"event": event}})
+        return False
+    return True
 
 
 class F3ApiClient:
@@ -53,7 +81,9 @@ class F3ApiClient:
         if "\r" in api_key or "\n" in api_key:
             raise ValueError("Invalid F3_API_KEY")
 
-        base_url = os.environ.get("F3_API_BASE_URL", _DEFAULT_BASE_URL).rstrip("/")
+        if _api_base_url_missing():
+            raise ValueError("F3_API_BASE_URL is required for F3ApiClient when SLACKBOT_ENV is not production")
+        base_url = (os.environ.get("F3_API_BASE_URL", "").strip() or _DEFAULT_BASE_URL).rstrip("/")
         timeout_raw = os.environ.get("F3_API_TIMEOUT_SECONDS", str(_DEFAULT_TIMEOUT_SECONDS))
 
         self._base_url = base_url
