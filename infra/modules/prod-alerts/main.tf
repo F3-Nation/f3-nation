@@ -8,18 +8,18 @@ locals {
 
   production_projects = concat([var.slackbot_project], var.other_production_projects)
 
-  # A Monitoring condition aggregates one resource type, so each policy has
-  # one condition for Cloud Run services and one for jobs.
+  # The Cloud Run resource types the alerts cover. Each kind has its own
+  # policies, because a Monitoring condition aggregates one resource type and a
+  # policy's text can name only labels its resource has.
   resource_kinds = {
     service = { type = "cloud_run_revision", label = "service_name" }
     job     = { type = "cloud_run_job", label = "job_name" }
   }
 
-  # A Logs Explorer link for the service or job that paged. A policy's text
-  # can't branch on the resource type, and a label the resource doesn't have
-  # renders as "null", so each kind has its own policy. The link is in the
-  # body because Slack notifications don't show a policy's documentation
-  # links. Monitoring fills in each $${...} when it sends the alert.
+  # A Logs Explorer link for the service or job that paged. A label the
+  # resource doesn't have renders as "null". The link is in the body because
+  # Slack notifications don't show a policy's documentation links. Monitoring
+  # fills in each $${...} when it sends the alert.
   logs_url = {
     for kind, resource in local.resource_kinds :
     kind => "https://console.cloud.google.com/logs/query;query=resource.labels.${resource.label}%3D%22$${resource.label.${resource.label}}%22"
@@ -171,7 +171,8 @@ locals {
     }
   }
 
-  # Each one-line alert for services and for jobs.
+  # Split by resource kind so a notification names only labels that its
+  # resource has.
   one_line_policies = {
     for pair in setproduct(keys(local.one_line_alerts), keys(local.resource_kinds)) :
     "${pair[0]}_${pair[1]}" => merge(local.one_line_alerts[pair[0]], local.resource_kinds[pair[1]], { kind = pair[1] })

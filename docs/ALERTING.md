@@ -19,16 +19,18 @@ browser errors are not.
      threshold is described below.
 3. Mark the PostHog issue **Resolved** once a fix ships. If it comes back, the
    reopened alert fires.
-4. Cloud Monitoring alerts (titles start with "Production …") have no PostHog
-   issue. Use the link in the alert to open the logs of the service or job it
-   names, which shows the last day. A platform
+4. Cloud Monitoring alerts (they name a Cloud Run service or job and have no
+   **View Issue** button) have no PostHog issue. Use the link in the alert to
+   open the logs of that service or job, which shows the last day. A platform
    or pipeline incident stays open until 30 minutes after the series stops
    reporting. A repeated-error incident closes when its 10-minute count falls
    back to the threshold or below, which can be up to 10 minutes after the
    last matching line.
 
-Alert text comes from the exception, and anyone who can send a browser error
-can write it, so don't follow links in it. Use the **View Issue** button.
+A PostHog alert's text comes from the exception, and anyone who can send a
+browser error can write it, so don't follow links in it. Use the **View
+Issue** button. A Cloud Monitoring alert's own links come from its policy and
+are safe to open, but don't follow links inside the log lines they show.
 
 ## PostHog alerts
 

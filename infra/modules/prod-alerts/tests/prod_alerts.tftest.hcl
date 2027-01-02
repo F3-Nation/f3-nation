@@ -128,11 +128,13 @@ run "alerts_name_what_failed_and_link_its_logs" {
   }
 
   assert {
-    condition = alltrue([
-      for k, p in google_monitoring_alert_policy.repeated_app_error :
-      strcontains(p.documentation[0].content, "(https://console.cloud.google.com/logs/query;query=resource.labels.${k}_name")
-    ])
-    error_message = "A repeated error links the logs of its own kind of resource."
+    condition = alltrue(flatten([
+      for k in ["service", "job"] : [
+        for p in [google_monitoring_alert_policy.repeated_app_error[k], google_monitoring_alert_policy.one_line["error_pipeline_down_${k}"]] :
+        strcontains(p.documentation[0].content, "(https://console.cloud.google.com/logs/query;query=resource.labels.${k}_name%3D%22$${resource.label.${k}_name}%22%0Aseverity%3E%3DERROR;duration=P1D?project=$${resource.label.project_id})")
+      ]
+    ]))
+    error_message = "Repeated errors and a down error pipeline link the last day of errors for their own service or job."
   }
 
   assert {
