@@ -15,7 +15,7 @@ from slack_sdk.web import WebClient
 from utilities import constants
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import safe_get
-from utilities.slack import actions, forms
+from utilities.slack import actions, forms, orm
 
 SUBMISSION_WAIT_VIEW = View(
     type="modal",
@@ -203,10 +203,12 @@ def ignore_event(body: dict, client: WebClient, logger: Logger, context: dict, r
     logger.debug("Ignoring event")
 
 
-def send_error_response(body: dict, client: WebClient, error: str) -> None:
+def send_error_response(body: dict, client: WebClient, error: str, detail: Optional[str] = None) -> None:
     error_form = copy.deepcopy(forms.ERROR_FORM)
     error_msg = constants.ERROR_FORM_MESSAGE_TEMPLATE.format(error=error)
     error_form.set_initial_values({actions.ERROR_FORM_MESSAGE: error_msg})
+    if detail:
+        error_form.add_block(orm.SectionBlock(label=detail))
 
     loading_view_id = safe_get(body, actions.LOADING_ID)
     if loading_view_id:
@@ -228,4 +230,8 @@ def send_error_response(body: dict, client: WebClient, error: str) -> None:
 
     blocks = [block.as_form_field() for block in error_form.blocks]
     user_id = safe_get(body, "user", "id") or safe_get(body, "user_id") or safe_get(body, "event", "user")
-    client.chat_postMessage(channel=user_id, text=error, blocks=blocks)
+    client.chat_postMessage(
+        channel=user_id,
+        text=f"{error}\n\n{detail}" if detail else error,
+        blocks=blocks,
+    )

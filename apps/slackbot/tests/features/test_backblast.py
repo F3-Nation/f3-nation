@@ -1501,6 +1501,69 @@ def test_a_failed_save_takes_down_the_new_post_and_reports_the_reason(submission
     )
 
 
+def test_a_rejected_save_whose_new_post_cannot_be_deleted_warns_it_remains(
+    submission_body, posting_context, region_record
+):
+    posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Refused"}))
+    posting_context.client.chat_delete.side_effect = SlackApiError("refused", {"error": "cant_delete_message"})
+    logger = MagicMock()
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, logger=logger)
+
+    posting_context.client.chat_delete.assert_called_once_with(channel="C_TEST", ts="999.000")
+    error = posting_context.client.chat_postMessage.call_args.kwargs
+    assert error["channel"] == "U_TEST"
+    assert error["text"] == (
+        "Your backblast could not be saved: Refused. Its unsaved message remains posted in Slack and couldn't "
+        "be removed.\n\n"
+        "You can find it in <#C_TEST> (<slack://channel?team=T_TEST&id=C_TEST&ts=999.000|open the message>). "
+        "Delete it before trying again."
+    )
+    error_block, detail_block = error["blocks"]
+    assert error_block["type"] == "section"
+    assert error_block["text"]["text"] == (
+        ":warning: Sorry, the following error occurred:\n\n"
+        "```Your backblast could not be saved: Refused. Its unsaved message remains posted in Slack and "
+        "couldn't be removed.```"
+    )
+    assert "<#C_TEST>" not in error_block["text"]["text"]
+    assert "slack://" not in error_block["text"]["text"]
+    assert detail_block == {
+        "type": "section",
+        "text": {
+            "type": "mrkdwn",
+            "text": (
+                "You can find it in <#C_TEST> (<slack://channel?team=T_TEST&id=C_TEST&ts=999.000|open the message>). "
+                "Delete it before trying again."
+            ),
+        },
+    }
+    logger.error.assert_any_call(
+        "slack.backblast.unsaved_post_delete_failed",
+        extra={"json_fields": {"event_instance_id": 42, "channel": "C_TEST", "ts": "999.000"}},
+        exc_info=True,
+    )
+    assert all(call.args[0] != "slack.backblast.unsaved_post_delete_failed" for call in logger.warning.call_args_list)
+
+
+def test_a_rejected_save_whose_new_post_is_deleted_does_not_warn_it_remains(
+    submission_body, posting_context, region_record
+):
+    posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Refused"}))
+    logger = MagicMock()
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, logger=logger)
+
+    posting_context.client.chat_delete.assert_called_once_with(channel="C_TEST", ts="999.000")
+    error = posting_context.client.chat_postMessage.call_args.kwargs
+    assert error["text"] == (
+        "Your backblast could not be saved: Refused. It has been removed from Slack. Please try again."
+    )
+    assert "remains" not in error["text"]
+    assert len(error["blocks"]) == 1
+    logger.error.assert_not_called()
+
+
 def test_refused_unscheduled_save_logs_the_selected_org(region_record, submission_body, posting_context):
     posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
         id=12, name="Active Type", is_active=True, specific_org_id=None
