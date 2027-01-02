@@ -38,6 +38,8 @@ vi.mock("@acme/ui/select", async (importOriginal) => ({
   ),
 }));
 
+import { EventTypeInsertSchema } from "@acme/validators";
+
 import AdminEventTypesModal from "~/app/_components/modal/admin-event-types-modal";
 
 it("offers the categories of the shared label map, in its order", () => {
@@ -59,5 +61,40 @@ it("keeps the F categories in order in the shared label map", async () => {
     ["first_f", "1st F"],
     ["second_f", "2nd F"],
     ["third_f", "3rd F"],
+  ]);
+});
+
+const issueMessages = (input: object) =>
+  EventTypeInsertSchema.safeParse(input).error?.issues.map((issue) => [
+    issue.path.join("."),
+    issue.message,
+  ]);
+
+it("shows Required for both an empty name and an unset category", () => {
+  const required = [
+    ["name", "Required"],
+    ["eventCategory", "Required"],
+  ];
+  expect(issueMessages({ name: "" })).toEqual(required);
+  expect(issueMessages({ name: "", eventCategory: null })).toEqual(required);
+});
+
+it.each(["first_f", "second_f", "third_f"])(
+  "accepts the %s category",
+  (eventCategory) => {
+    expect(
+      EventTypeInsertSchema.parse({ name: "Bootcamp", eventCategory }),
+    ).toEqual({ name: "Bootcamp", eventCategory });
+  },
+);
+
+it("lists the accepted categories when the category is unknown", () => {
+  expect(
+    issueMessages({ name: "Bootcamp", eventCategory: "fourth_f" }),
+  ).toEqual([
+    [
+      "eventCategory",
+      'Invalid option: expected one of "first_f"|"second_f"|"third_f"',
+    ],
   ]);
 });
