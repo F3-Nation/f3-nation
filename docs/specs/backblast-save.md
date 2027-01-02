@@ -124,6 +124,29 @@ rules.
   [the other-regions spec](slack-calendar-home-other-regions.md) makes those in
   the title, untaggable PAX, FNGs and moleskine plain text when the Q wrote it
   from another region's Slack.
+- **AC-11 — Slack, Missing Backblasts list:** GIVEN the Missing Backblasts list,
+  WHEN a member opens it, THEN each workout offers only the actions the role
+  rules allow them, and a workout with none has no menu. WHEN they tap Edit Backblast
+  or Remove from List after losing the right to it, THEN nothing changes and the
+  list redraws with the reason. WHEN someone who is neither a region admin nor a
+  Site Q taps Edit Backblast on a workout whose backblast was saved since the
+  list was drawn, THEN no form opens: they are told to use the edit button in
+  the post, or that one is already saved when it has no post. The form they get
+  otherwise offers "Save and send later" only to the workout's Q and Co-Qs, who
+  can reopen a draft from their past Qs, and not to them either once the workout
+  was dismissed as already posted, which hides it there.
+- **AC-12 — Slack, already posted or saved:** GIVEN a form opened in the event's
+  own region for a workout with no saved backblast, WHEN someone else's
+  backblast is saved, posted or not, before the form is submitted, THEN nothing
+  is posted or saved, the submitter is told why and gets the moleskine they
+  wrote in a direct message. WHEN a form opened on a saved, unposted backblast
+  is submitted after that backblast was posted, THEN the same happens. AC-13i of
+  [the other-regions spec](slack-calendar-home-other-regions.md) says when a
+  form opened from another region's Slack is refused.
+- **AC-13 — Slack, reminders:** GIVEN the Missing Backblasts list, WHEN someone
+  taps Notify Q or Notify Site Q and the backblast is already saved, posted or
+  not, or the event is closed, was canceled, was removed from the list or is no
+  longer in the region, THEN nobody is reminded and they are told why.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -133,11 +156,14 @@ Slack app calls as itself with its API key; who among Slack users may post or
 edit a backblast stays in the Slack app, as
 [ADR 0006](../adr/0006-first-party-app-acts-for-a-user.md) describes.
 
-| Action                    | Allowed                                                                                                              | Explicitly denied                                   |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Save a backblast          | Editors of the event's org or an ancestor (the Slack app's key in its regions)                                       | Editors of other orgs; callers without editor roles |
-| Move the event to an org  | Editors of both the current and the destination org                                                                  | Editors of only one of them                         |
-| Edit a backblast in Slack | When the region locks editing: the Q, Co-Qs, the original poster, region admins and Site Qs. When it doesn't: anyone | When the region locks editing: everyone else        |
+| Action                                                                                 | Allowed                                                                                                              | Explicitly denied                                                          |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Save a backblast                                                                       | Editors of the event's org or an ancestor (the Slack app's key in its regions)                                       | Editors of other orgs; callers without editor roles                        |
+| Move the event to an org                                                               | Editors of both the current and the destination org                                                                  | Editors of only one of them                                                |
+| Edit a backblast in Slack                                                              | When the region locks editing: the Q, Co-Qs, the original poster, region admins and Site Qs. When it doesn't: anyone | When the region locks editing: everyone else                               |
+| Open the Missing Backblasts list in Slack, and remind a workout's Q or Site Q from it  | Anyone in the region's Slack workspace with an F3 user                                                               | Slack users with no linked F3 user                                         |
+| Edit a backblast from the Missing Backblasts list                                      | Region admins and Site Qs. Anyone else only when the region doesn't lock editing and no backblast is saved yet       | When the region locks editing: everyone else, the workout's own Q included |
+| Remove a workout from the Missing Backblasts list, which hides it for the whole region | Region admins and Site Qs                                                                                            | Everyone else                                                              |
 
 ## 6. Out of scope / non-goals
 
@@ -171,6 +197,9 @@ edit a backblast stays in the Slack app, as
   workout), HTTP status (0 for no answer) and the cause's type.
 - `slack.backblast.unsaved_post_delete_failed` (warning): the post of a failed
   save couldn't be deleted.
+- `slack.backblast.refused_text_not_returned` (error): a submission was refused
+  and its moleskine couldn't be sent back to the writer. Carries the event id
+  and Slack's error code, never the text.
 - `slack.backblast.edit_button_update_failed` (error): an unscheduled
   backblast saved but its Edit button couldn't get the new event's id.
 - `slack.backblast.record_cross_post_failed` (error): a copy was posted in

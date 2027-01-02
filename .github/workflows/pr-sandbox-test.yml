@@ -61,7 +61,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read # list this commit's earlier runs
-      contents: read # check out main
+      contents: read # check out main and read its CODEOWNERS
     outputs:
       attempt: ${{ steps.allow.outputs.attempt }}
     steps:
@@ -69,7 +69,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Stop past the limit of runs for one commit
+      - name: Stop unless a codeowner started it, within the limit of runs for one commit
         id: allow
         env:
           GH_REPO: ${{ github.repository }}

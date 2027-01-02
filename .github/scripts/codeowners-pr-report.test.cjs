@@ -1074,3 +1074,55 @@ test("isListed matches what the report lists", () => {
   assert.equal(isListed(pr(1, { bucket: "THREADS" }), teamFacts), false);
   assert.equal(isListed(pr(1), undefined), false);
 });
+
+test("🏛️ lists an open impact review", () => {
+  const facts = { 1: { ...teamFacts, impact: "pending" } };
+  const result = report([pr(1, { bucket: "MANUAL" })], { facts });
+  assert.ok(lineFor(list(result, "🏛️"), 1));
+  assert.equal(list(result, "✅"), undefined);
+});
+
+test("🏛️ lists a PR whose code review is waiting on the decision", () => {
+  const facts = { 1: { ...teamFacts, impact: "pending" } };
+  const result = report([pr(1, { bucket: "INLINE" })], { facts });
+  assert.ok(lineFor(list(result, "🏛️"), 1));
+  assert.equal(list(result, "🙋"), undefined);
+});
+
+test("🏛️ comes before what the author owes, but leaves out drafts", () => {
+  const facts = {
+    1: { ...teamFacts, impact: "pending", reasons: [{ kind: "conflict" }] },
+    2: { ...teamFacts, impact: "pending" },
+  };
+  const result = report(
+    [
+      pr(1, { bucket: "THREADS", authorOwes: true }),
+      pr(2, { bucket: "DRAFT" }),
+    ],
+    { facts },
+  );
+  assert.ok(lineFor(list(result, "🏛️"), 1));
+  assert.equal(result.counts.listed, 1);
+});
+
+test("a denied impact review is the author's until they answer", () => {
+  const facts = { 1: { ...teamFacts, impact: "denied" } };
+  const owed = report(
+    [pr(1, { bucket: "INLINE", authorOwes: true, owedSince: NOW })],
+    { facts },
+  );
+  assert.ok(lineFor(list(owed, "✍️"), 1));
+  assert.equal(list(owed, "🏛️"), undefined);
+  const answered = report([pr(1, { bucket: "INLINE" })], { facts });
+  assert.ok(lineFor(list(answered, "🏛️"), 1));
+});
+
+test("a denied PR the nudge reminds is left to it", () => {
+  const facts = {
+    1: { ...teamFacts, impact: "denied", reasons: [{ kind: "conflict" }] },
+  };
+  const result = report([pr(1, { bucket: "INLINE", authorOwes: true })], {
+    facts,
+  });
+  assert.equal(result.counts.listed, 0);
+});

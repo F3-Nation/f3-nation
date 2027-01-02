@@ -56,11 +56,11 @@ backblasts can respect them.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                             | Allowed                                                                                              | Explicitly denied                                                                                |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Record a dismissal through the API | A person or API key with `entities.manage` on the workout's org or an org above it                   | Everyone else, including editors of another region, and calls made on behalf of a user           |
-| "Already Posted" in Slack          | Whoever got the reminder                                                                             | Anyone else, since only they get the button                                                      |
-| "Remove from List" in Slack        | Region admins and Site Qs of the region's AOs, the only people the Missing Backblasts list opens for | Anyone else, and anyone once the workout is in another region. Both are checked again on the tap |
+| Action                             | Allowed                                                                            | Explicitly denied                                                                                |
+| ---------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Record a dismissal through the API | A person or API key with `entities.manage` on the workout's org or an org above it | Everyone else, including editors of another region, and calls made on behalf of a user           |
+| "Already Posted" in Slack          | Whoever got the reminder                                                           | Anyone else, since only they get the button                                                      |
+| "Remove from List" in Slack        | Region admins and Site Qs of the region's AOs                                      | Anyone else, and anyone once the workout is in another region. Both are checked again on the tap |
 
 The bot calls the API with its own key and no acting user, and decides itself who
 in Slack may dismiss.

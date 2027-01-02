@@ -33,6 +33,7 @@ release_gc_deploy_status=0
 release_steps_section_status=0
 pr_watch_status=0
 review_watch_status=0
+decision_watch_status=0
 infra_scripts_status=0
 preview_db_status=0
 monitoring_alerts_status=0
@@ -60,6 +61,7 @@ bash .agents/skills/issue-triage/scripts/issue-fields.test.sh || issue_fields_st
 bash .agents/skills/release/scripts/release-facts.test.sh || release_facts_status=$?
 bash .agents/skills/deliver-issue/scripts/pr-watch.test.sh || pr_watch_status=$?
 bash .agents/skills/review-pr/scripts/review-watch.test.sh || review_watch_status=$?
+bash .agents/skills/pr-review-inline/scripts/decision-watch.test.sh || decision_watch_status=$?
 bash scripts/lint-fix.test.sh || lint_fix_status=$?
 bash scripts/local-ports.test.sh || local_ports_status=$?
 node scripts/check-review-links.mjs || review_links_status=$?
@@ -150,6 +152,9 @@ fi
 
 if [ "$review_watch_status" -ne 0 ]; then
   exit "$review_watch_status"
+fi
+if [ "$decision_watch_status" -ne 0 ]; then
+  exit "$decision_watch_status"
 fi
 
 if [ "$lint_fix_status" -ne 0 ]; then
