@@ -83,3 +83,7 @@ function orgListPath(row: DueRow): string | null {
   const segment = orgDisplay(row)?.routeSegment;
   return segment ? `/${segment}` : null;
 }
+
+export function completion(n: number, total: number) {
+  return total ? `${(Math.floor((1000 * n) / total) / 10).toFixed(1)}%` : "—";
+}

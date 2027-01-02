@@ -1,0 +1,21 @@
+.banner {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: center;
+  gap: 0.6rem;
+  min-height: 10rem;
+  padding-block: 1.25rem;
+  color: white;
+}
+.banner::before {
+  content: "";
+  position: absolute;
+  inset: 0 -50vw;
+  z-index: -1;
+  background:
+    linear-gradient(90deg, #000e 30%, #0007 75%),
+    url("./group.webp") center 47% / 100vw auto no-repeat,
+    black;
+  filter: grayscale(1);
+}

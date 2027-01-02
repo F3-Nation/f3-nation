@@ -191,14 +191,15 @@ branches. It lists the first 20 matches by name and says how many more there
 are. No org picked means the whole nation. "Include sub-orgs" starts on,
 applies only when an org is picked, and goes back on when the org is cleared.
 The org, that toggle, the sort and the page are kept in the URL as `org`,
-`subs`, `sort`, `dir` and `page`, each left out at its default; any other
-query parameter is ignored. A link to an org id the API returns no
+`subs`, `sort`, `dir` and `page`, each left out at its default. Comparison links also use `view=org`, `group` and `since=dec`. Unknown parameters are ignored. A link to an org id the API returns no
 public org for says so, in place of "nothing due". A failed load is reported
 to PostHog, and a request the API rejects (a 4xx other than 429) doesn't
 suggest trying again; a rate-limited one does, and isn't reported.
 
-- **AC-19** — The “Annual data review” heading shows the threshold year,
-  review guide and a jump link to Records due. A prominent deadline shows
+- **AC-19** — The Annual Map Review banner shows the threshold year above the
+  title and “Make sure every man can find his next workout.” below it.
+  The introduction links to the annual review guide before the filters.
+  “View records due” jumps to the list. A prominent deadline shows
   the deactivation date and “Unreviewed items will be deactivated. SectorQs
   make the final decision.” After that date in the viewer's time zone,
   say the deadline has passed without claiming that deactivation occurred.
@@ -272,6 +273,32 @@ suggest trying again; a rate-limited one does, and isn't reported.
   mark prior figures for the same scope and cycle as stale. Use keyboard-accessible
   controls and readable counts alongside the charts on mobile and desktop.
 
+### By organization
+
+- **AC-30** — Overview opens by default. By organization loads public
+  organizations on demand. Nationwide, start with Sectors. For a selected
+  organization, start one level below it and offer every lower level. With
+  sub-orgs excluded, explain how to enable comparisons. Selecting a row or
+  breadcrumb changes the dashboard scope. A shared comparison restores the
+  scope, grouping and cutoff without changing annual sorting or paging.
+- **AC-31** — Sectors, territories and areas count active region records
+  along their actual parent paths. Include regions that skip the chosen
+  level in the overall total and show their counts separately. Distinguish
+  no eligible records from zero qualifying records. Region and AO rows
+  show their own status and stored review date. At an AO, list active public
+  workouts and locations for reference; only the AO record counts.
+- **AC-32** — Compare stored dates inclusively against the annual threshold
+  or, only for the cycle starting January 1, 2026, December 15, 2026.
+  Neither choice changes the deadline, records due or annual summaries.
+  Sort by percentage or name, search by name or parent and filter to
+  incomplete groups before paging. These controls never narrow the total.
+- **AC-33** — Show loading, empty and retry states. Withhold comparisons if
+  a page fails, IDs repeat, totals change during pagination or an ancestor
+  is missing. A failed refresh may retain the last complete standings for
+  the same scope with a visible warning. If only the reference workout list
+  fails, keep the AO's review date and status visible and mark the workouts
+  unavailable rather than empty. Other dashboard views remain usable.
+
 ## 5. Roles & authorization (RBAC)
 
 The summaries expose counts and dates, never history rows, contact details or
@@ -290,7 +317,7 @@ branches.
 | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------ |
 | List rows due for review                                                                       | Anyone, signed in or not                                      | No one                                                             |
 | Read progress and activity summaries                                                           | Anyone, signed in or not                                      | No one                                                             |
-| Open the `/last-reviewed` page                                                                 | Anyone, signed in or not                                      | No one                                                             |
+| Open the `/last-reviewed` page and compare public organizations                                | Anyone, signed in or not                                      | No one                                                             |
 | Read `lastAnnualReview` on entities `event.byId`, `org.byId`, `org.all`, `location.all` return | Anyone, signed in or not                                      | No one                                                             |
 | Set `lastAnnualReview` on an org, location or event                                            | Whoever that entity's existing update permission check allows | An editor whose grants don't cover the owning org (`UNAUTHORIZED`) |
 | Clear a stored `lastAnnualReview` on an org (`lastAnnualReview: null`)                         | Whoever that org's existing update permission check allows    | An editor whose grants don't cover the org (`UNAUTHORIZED`)        |

@@ -95,3 +95,17 @@ describe("viewStateQuery", () => {
     expect(parseViewState(viewStateQuery(state))).toEqual(state);
   });
 });
+
+it("shares the comparison independently from the due list", () => {
+  const query = "?org=42&page=3&view=org&group=region&since=dec";
+  const state = parseViewState(query);
+  expect(state.comparison).toEqual({ group: "region", december: true });
+  expect(viewStateQuery(state)).toBe(query);
+  expect(viewStateQuery({ ...state, comparison: undefined })).toBe(
+    "?org=42&page=3",
+  );
+  expect(
+    viewStateQuery(parseViewState("?view=org&group=nation&since=unknown")),
+  ).toBe("?view=org");
+  expect(parseViewState("?group=ao&since=dec")).toEqual(DEFAULT_VIEW);
+});
